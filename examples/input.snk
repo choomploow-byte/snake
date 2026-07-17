@@ -1,0 +1,12 @@
+name = console.input("Whats your name", lf(str))
+age = console.input("Whats your age", lf(int))
+
+console.print(combine("Hello " ++ name))
+
+age2 = age + 1
+console.print(combine("Next year you will be " ++ age2))
+
+if age >= 18 then:
+    console.print("User above 18 or 18")
+else:
+    console.print("User under 18")

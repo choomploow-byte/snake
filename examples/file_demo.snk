@@ -1,0 +1,8 @@
+path = str("snake_file_demo.txt")
+file.write(path, str("hello from Snake"))
+file.append(path, str("\nappended line"))
+
+if file.exists(path) then:
+    console.print(file.read(path))
+
+file.delete(path)

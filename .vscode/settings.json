@@ -1,0 +1,11 @@
+{
+  "files.associations": {
+    "*.snk": "snake"
+  },
+  "[snake]": {
+    "editor.defaultFormatter": "snake.snake-language",
+    "editor.formatOnSave": true,
+    "editor.insertSpaces": true,
+    "editor.tabSize": 4
+  }
+}

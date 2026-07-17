@@ -1,0 +1,15 @@
+build/
+releases/
+*.user
+*.suo
+*.vcxproj.user
+*.vsix
+*.zip
+*.pdb
+*.ilk
+*.obj
+*.lib
+*.exe
+*.log
+.vs/
+.vscode/.ropeproject/

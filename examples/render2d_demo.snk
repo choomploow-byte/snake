@@ -1,0 +1,26 @@
+render2d.open(800, 600, "Snake 2D Demo")
+
+x = float(360.0)
+y = float(260.0)
+speed = float(240.0)
+
+while render2d.isOpen() and not render2d.closeRequested() then:
+    dt = render2d.deltaTime()
+
+    if render2d.keyDown("Left") then:
+        x = x - speed * dt
+    if render2d.keyDown("Right") then:
+        x = x + speed * dt
+    if render2d.keyDown("Up") then:
+        y = y - speed * dt
+    if render2d.keyDown("Down") then:
+        y = y + speed * dt
+
+    render2d.clear(18, 22, 32)
+    render2d.rectangle(x, y, float(80.0), float(80.0), 60, 220, 140)
+    render2d.circle(float(120.0), float(110.0), float(36.0), 245, 190, 70)
+    render2d.line(float(40.0), float(560.0), float(760.0), float(560.0), 120, 150, 255)
+    render2d.text(float(24.0), float(24.0), "Use arrow keys", 240, 240, 245)
+    render2d.present()
+
+render2d.close()

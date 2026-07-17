@@ -1,0 +1,121 @@
+{
+  "name": "snake-language",
+  "displayName": "Snake Language Support",
+  "description": "Language support for Snake .snk files: highlighting, formatting, completions, diagnostics, hovers, symbols, and run/check commands.",
+  "version": "0.1.1",
+  "publisher": "snake",
+  "license": "MIT",
+  "icon": "images/snake-icon.png",
+  "engines": {
+    "vscode": "^1.86.0"
+  },
+  "categories": [
+    "Programming Languages",
+    "Formatters",
+    "Snippets"
+  ],
+  "activationEvents": [
+    "onLanguage:snake",
+    "onCommand:snake.runFile",
+    "onCommand:snake.checkFile"
+  ],
+  "main": "./extension.js",
+  "contributes": {
+    "languages": [
+      {
+        "id": "snake",
+        "aliases": [
+          "Snake",
+          "snake"
+        ],
+        "extensions": [
+          ".snk"
+        ],
+        "configuration": "./language-configuration.json"
+      }
+    ],
+    "grammars": [
+      {
+        "language": "snake",
+        "scopeName": "source.snake",
+        "path": "./syntaxes/snake.tmLanguage.json"
+      }
+    ],
+    "snippets": [
+      {
+        "language": "snake",
+        "path": "./snippets/snake.code-snippets"
+      }
+    ],
+    "configuration": {
+      "title": "Snake",
+      "properties": {
+        "snake.executablePath": {
+          "type": "string",
+          "default": "",
+          "description": "Path to SNK.exe. Leave empty to use workspace build/Release/SNK.exe or SNK from PATH."
+        },
+        "snake.diagnostics.runOnChange": {
+          "type": "boolean",
+          "default": true,
+          "description": "Run SNK check automatically after edits."
+        },
+        "snake.format.insertFinalNewline": {
+          "type": "boolean",
+          "default": true,
+          "description": "Insert a final newline when formatting Snake files."
+        }
+      }
+    },
+    "commands": [
+      {
+        "command": "snake.runFile",
+        "title": "Snake: Run Current File"
+      },
+      {
+        "command": "snake.checkFile",
+        "title": "Snake: Check Current File"
+      },
+      {
+        "command": "snake.restartDiagnostics",
+        "title": "Snake: Restart Diagnostics"
+      }
+    ],
+    "menus": {
+      "editor/title": [
+        {
+          "command": "snake.runFile",
+          "when": "resourceLangId == snake",
+          "group": "navigation"
+        },
+        {
+          "command": "snake.checkFile",
+          "when": "resourceLangId == snake",
+          "group": "navigation"
+        }
+      ],
+      "editor/context": [
+        {
+          "command": "snake.runFile",
+          "when": "resourceLangId == snake",
+          "group": "1_modification"
+        },
+        {
+          "command": "snake.checkFile",
+          "when": "resourceLangId == snake",
+          "group": "1_modification"
+        }
+      ],
+      "commandPalette": [
+        {
+          "command": "snake.runFile",
+          "when": "resourceLangId == snake"
+        },
+        {
+          "command": "snake.checkFile",
+          "when": "resourceLangId == snake"
+        }
+      ]
+    }
+  }
+}

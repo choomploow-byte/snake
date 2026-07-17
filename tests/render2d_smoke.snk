@@ -1,0 +1,7 @@
+render2d.open(160, 120, "Snake 2D Smoke")
+render2d.clear(20, 30, 45)
+render2d.rectangle(float(20.0), float(20.0), float(70.0), float(45.0), 80, 220, 140)
+render2d.circle(float(115.0), float(60.0), float(22.0), 240, 190, 70)
+render2d.present()
+time.wait(float(0.05))
+render2d.close()

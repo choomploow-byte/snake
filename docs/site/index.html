@@ -1,0 +1,153 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Snake Documentation</title>
+  <link rel="stylesheet" href="snake-docs.css">
+</head>
+<body>
+  <header class="hero">
+    <img src="../../assets/branding/snake-documentation.png" alt="Snake logo" class="brand">
+    <div>
+      <p class="eyebrow">Snake 0.1.1</p>
+      <h1>Snake Documentation</h1>
+      <p class="lead">Offline documentation for the Snake language, interpreter, formatter, editor integrations, and Windows installation.</p>
+      <label class="search">
+        <span>Search</span>
+        <input id="search" type="search" placeholder="Search syntax, files, render2d, debugging...">
+      </label>
+    </div>
+  </header>
+
+  <main>
+    <aside>
+      <nav id="toc" aria-label="Documentation sections"></nav>
+    </aside>
+    <article id="content">
+      <section data-title="Getting Started">
+        <h2>Getting Started</h2>
+        <p>Snake source files use the <code>.snk</code> extension and run with the native <code>SNK.exe</code> interpreter.</p>
+        <pre><code>SNK run hello.snk
+SNK check hello.snk
+SNK format hello.snk</code></pre>
+      </section>
+
+      <section data-title="Installing Snake">
+        <h2>Installing Snake</h2>
+        <p>The current developer install script copies <code>SNK.exe</code>, adds Snake to the user PATH, and associates <code>.snk</code> files.</p>
+        <pre><code>powershell -ExecutionPolicy Bypass -File installer\install.ps1 -ExePath build\Release\SNK.exe</code></pre>
+      </section>
+
+      <section data-title="Running Files">
+        <h2>Running <code>.snk</code> Files</h2>
+        <p>Use <code>SNK run filename.snk</code>. If a script is launched through the Windows association, Snake keeps the console visible with <code>--pause-on-exit</code>.</p>
+      </section>
+
+      <section data-title="Syntax Reference">
+        <h2>Syntax Reference</h2>
+        <pre><code>console.print("hello")
+
+score = int(10)
+score = score + 1
+
+if score >= 10 then:
+    console.print("high")
+else:
+    console.print("low")
+
+while score > 0 then:
+    score = score - 1</code></pre>
+      </section>
+
+      <section data-title="Variables And Types">
+        <h2>Variables And Types</h2>
+        <p>Variables keep the type they receive on first assignment. Use explicit constructors for direct declarations: <code>bool()</code>, <code>str()</code>, <code>int()</code>, <code>float()</code>, <code>list()</code>, and <code>object()</code>.</p>
+      </section>
+
+      <section data-title="Operators">
+        <h2>Operators</h2>
+        <p>Snake supports <code>+</code>, <code>-</code>, <code>*</code>, <code>/</code>, <code>%</code>, comparisons, <code>and</code>, <code>or</code>, <code>not</code>, assignment, <code>++</code> inside <code>combine()</code>, and inclusive <code>t</code> ranges.</p>
+      </section>
+
+      <section data-title="Functions">
+        <h2>Functions</h2>
+        <pre><code>fn add(left: int, right: int) -> int then:
+    return left + right</code></pre>
+        <p>Parameter and return types are explicit. Use <code>void</code> for functions that do not return a value.</p>
+      </section>
+
+      <section data-title="Console Input lf combine">
+        <h2>Console, <code>lf(...)</code>, And <code>combine(...)</code></h2>
+        <pre><code>name = console.input("Whats your name", lf(str))
+age = console.input("Whats your age", lf(int))
+console.print(combine("Hello " ++ name ++ ", age " ++ age))</code></pre>
+      </section>
+
+      <section data-title="Random Files Time Input Audio">
+        <h2>Random, Files, Time, Input, And Audio</h2>
+        <p>Built-ins are grouped under namespaces: <code>cpu.random</code>, <code>file</code>, <code>time</code>, <code>input</code>, and <code>audio</code>.</p>
+        <pre><code>number = cpu.random.number(1 t 10)
+file.write(str("save.txt"), str("data"))
+time.wait(float(1.0))
+audio.beep(440, float(0.25))</code></pre>
+      </section>
+
+      <section data-title="2D Rendering">
+        <h2>2D Rendering</h2>
+        <p><code>render2d</code> opens a native Win32 window and draws through a back buffer.</p>
+        <pre><code>render2d.open(800, 600, "Snake 2D")
+render2d.clear(18, 22, 32)
+render2d.rectangle(float(120.0), float(120.0), float(80.0), float(80.0), 60, 220, 140)
+render2d.present()</code></pre>
+      </section>
+
+      <section data-title="3D Rendering">
+        <h2>3D Rendering</h2>
+        <p><code>render3d</code> uses Direct3D 11, a depth buffer, shaders, and a cube mesh.</p>
+      </section>
+
+      <section data-title="Projects">
+        <h2>Projects</h2>
+        <p>A Snake project uses a simple <code>snake.project</code> file next to the entry file.</p>
+        <pre><code>format=snake-project-v1
+name=My Game
+entry=main.snk
+assets=assets
+snake_version=0.1.1</code></pre>
+      </section>
+
+      <section data-title="Formatting">
+        <h2>Formatting</h2>
+        <p>The official formatter is exposed through the CLI and editor integrations.</p>
+        <pre><code>SNK format filename.snk
+SNK format filename.snk --check</code></pre>
+      </section>
+
+      <section data-title="Debugging">
+        <h2>Debugging</h2>
+        <p>The debugger and Debug Adapter Protocol server are planned for the next phase. This documentation page is already part of the offline docs so installed documentation has a stable location.</p>
+      </section>
+
+      <section data-title="CLI Reference">
+        <h2>CLI Command Reference</h2>
+        <pre><code>SNK run filename.snk
+SNK check filename.snk
+SNK format filename.snk
+SNK format filename.snk --check
+SNK documentation
+SNK --update check
+SNK --update newest
+SNK --version
+SNK --help</code></pre>
+      </section>
+
+      <section data-title="Errors FAQ Updating Uninstalling">
+        <h2>Errors, FAQ, Updating, And Uninstalling</h2>
+        <p>Snake errors include source locations and friendly messages. Updates use release metadata with HTTPS downloads and SHA-256 verification. Uninstall with <code>installer\uninstall.ps1</code> in the developer build.</p>
+      </section>
+    </article>
+  </main>
+  <script src="snake-docs.js"></script>
+</body>
+</html>

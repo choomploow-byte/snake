@@ -1,0 +1,177 @@
+:root {
+  color-scheme: light dark;
+  --bg: #f7f8f7;
+  --panel: #ffffff;
+  --text: #1f2528;
+  --muted: #5c676c;
+  --line: #d9dfdc;
+  --green: #15984f;
+  --code: #eef3f0;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #111513;
+    --panel: #181f1b;
+    --text: #edf2ef;
+    --muted: #a7b4ad;
+    --line: #2f3a34;
+    --green: #36c979;
+    --code: #0d120f;
+  }
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  font-family: "Segoe UI", system-ui, sans-serif;
+  background: var(--bg);
+  color: var(--text);
+}
+
+.hero {
+  display: grid;
+  grid-template-columns: minmax(96px, 180px) minmax(0, 1fr);
+  gap: 32px;
+  align-items: center;
+  max-width: 1180px;
+  margin: 0 auto;
+  padding: 42px 24px 30px;
+}
+
+.brand {
+  width: 100%;
+  max-width: 180px;
+  border-radius: 8px;
+}
+
+.eyebrow {
+  color: var(--green);
+  font-weight: 700;
+  margin: 0 0 8px;
+}
+
+h1 {
+  font-size: clamp(2rem, 5vw, 4.2rem);
+  line-height: 1;
+  margin: 0 0 12px;
+}
+
+.lead {
+  color: var(--muted);
+  max-width: 760px;
+  font-size: 1.1rem;
+}
+
+.search {
+  display: grid;
+  gap: 6px;
+  max-width: 620px;
+  margin-top: 20px;
+}
+
+.search span {
+  font-weight: 650;
+}
+
+input {
+  width: 100%;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--panel);
+  color: var(--text);
+  padding: 12px 14px;
+  font: inherit;
+}
+
+main {
+  display: grid;
+  grid-template-columns: 260px minmax(0, 1fr);
+  gap: 28px;
+  max-width: 1180px;
+  margin: 0 auto;
+  padding: 0 24px 56px;
+}
+
+aside {
+  position: sticky;
+  top: 12px;
+  align-self: start;
+}
+
+nav {
+  display: grid;
+  gap: 4px;
+  border-left: 3px solid var(--line);
+  padding-left: 12px;
+}
+
+nav a {
+  color: var(--muted);
+  text-decoration: none;
+  padding: 6px 4px;
+}
+
+nav a:hover {
+  color: var(--green);
+}
+
+article {
+  display: grid;
+  gap: 18px;
+}
+
+section {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 22px;
+}
+
+section[hidden] {
+  display: none;
+}
+
+h2 {
+  margin: 0 0 10px;
+}
+
+p {
+  color: var(--muted);
+  line-height: 1.6;
+}
+
+code,
+pre {
+  font-family: Consolas, "Cascadia Mono", monospace;
+}
+
+pre {
+  overflow: auto;
+  background: var(--code);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 14px;
+}
+
+code {
+  color: var(--text);
+}
+
+@media (max-width: 760px) {
+  .hero,
+  main {
+    grid-template-columns: 1fr;
+  }
+
+  .brand {
+    max-width: 132px;
+  }
+
+  aside {
+    position: static;
+  }
+}

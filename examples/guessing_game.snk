@@ -1,0 +1,14 @@
+number = cpu.random.number(1 t 10)
+guess = int()
+
+console.print("Guess the number!")
+
+while guess != number then:
+    guess = console.input("Enter your guess", lf(int))
+
+    if guess > number then:
+        console.print("Too high!")
+    else if guess < number then:
+        console.print("Too low!")
+    else:
+        console.print("Correct!")

@@ -1,0 +1,35 @@
+{
+  "comments": {
+    "lineComment": "~~"
+  },
+  "brackets": [
+    ["(", ")"],
+    ["[", "]"],
+    ["{", "}"]
+  ],
+  "autoClosingPairs": [
+    ["(", ")"],
+    ["[", "]"],
+    ["{", "}"],
+    ["\"", "\""]
+  ],
+  "surroundingPairs": [
+    ["(", ")"],
+    ["[", "]"],
+    ["{", "}"],
+    ["\"", "\""]
+  ],
+  "wordPattern": "(-?\\d*\\.\\d\\w*)|([^\\`\\~\\!\\@\\#\\$\\%\\^\\&\\*\\(\\)\\=\\+\\[\\{\\]\\}\\\\\\|\\;\\:\\'\\\"\\,\\.\\<\\>\\/\\?\\s]+)",
+  "indentationRules": {
+    "increaseIndentPattern": "^\\s*(if\\b.*\\bthen:|else\\s+if\\b.*\\bthen:|else:|while\\b.*\\bthen:|fn\\b.*\\bthen:)\\s*(~~.*)?$",
+    "decreaseIndentPattern": "^\\s*(else\\s+if\\b.*\\bthen:|else:)\\s*(~~.*)?$"
+  },
+  "onEnterRules": [
+    {
+      "beforeText": "^\\s*(if\\b.*\\bthen:|else\\s+if\\b.*\\bthen:|else:|while\\b.*\\bthen:|fn\\b.*\\bthen:)\\s*(~~.*)?$",
+      "action": {
+        "indent": "indent"
+      }
+    }
+  ]
+}

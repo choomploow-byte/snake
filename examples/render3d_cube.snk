@@ -1,0 +1,15 @@
+render3d.open(900, 650, "Snake 3D Cube")
+render3d.createScene()
+render3d.createCamera(float(70.0))
+cube = render3d.createCube(float(1.6))
+render3d.setMaterialColor(cube, 70, 210, 245)
+render3d.setDirectionalLight(float(-0.4), float(-1.0), float(0.6))
+
+angle = float(0.0)
+
+while render3d.isOpen() and not render3d.closeRequested() then:
+    angle = angle + render3d.deltaTime()
+    render3d.setRotation(cube, angle, angle * float(0.7), angle * float(0.25))
+    render3d.render()
+
+render3d.close()

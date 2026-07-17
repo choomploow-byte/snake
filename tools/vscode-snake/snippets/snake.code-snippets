@@ -1,0 +1,88 @@
+{
+  "Print": {
+    "prefix": "print",
+    "body": "console.print(${1:\"hello\"})",
+    "description": "Print a value"
+  },
+  "Input string": {
+    "prefix": "inputstr",
+    "body": "${1:name} = console.input(${2:\"Whats your name\"}, lf(str))",
+    "description": "Prompt for a string"
+  },
+  "If": {
+    "prefix": "if",
+    "body": [
+      "if ${1:condition} then:",
+      "    ${2:console.print(\"true\")}"
+    ],
+    "description": "if block"
+  },
+  "If else": {
+    "prefix": "ifelse",
+    "body": [
+      "if ${1:condition} then:",
+      "    ${2:console.print(\"true\")}",
+      "else:",
+      "    ${3:console.print(\"false\")}"
+    ],
+    "description": "if/else block"
+  },
+  "While": {
+    "prefix": "while",
+    "body": [
+      "while ${1:condition} then:",
+      "    ${2:console.print(\"loop\")}"
+    ],
+    "description": "while block"
+  },
+  "Function": {
+    "prefix": "fn",
+    "body": [
+      "fn ${1:name}(${2:value}: ${3:int}) -> ${4:int} then:",
+      "    return ${2:value}"
+    ],
+    "description": "Snake function"
+  },
+  "Combine": {
+    "prefix": "combine",
+    "body": "combine(${1:\"Hello \"} ++ ${2:name})",
+    "description": "Combine values into text"
+  },
+  "Random number": {
+    "prefix": "random",
+    "body": "cpu.random.number(${1:1} t ${2:10})",
+    "description": "Inclusive random integer"
+  },
+  "2D window": {
+    "prefix": "render2d",
+    "body": [
+      "render2d.open(${1:800}, ${2:600}, ${3:\"Snake 2D\"})",
+      "",
+      "while render2d.isOpen() and not render2d.closeRequested() then:",
+      "    render2d.clear(18, 22, 32)",
+      "    render2d.rectangle(float(120.0), float(120.0), float(80.0), float(80.0), 60, 220, 140)",
+      "    render2d.present()",
+      "",
+      "render2d.close()"
+    ],
+    "description": "Basic 2D render loop"
+  },
+  "3D cube": {
+    "prefix": "render3d",
+    "body": [
+      "render3d.open(${1:900}, ${2:650}, ${3:\"Snake 3D Cube\"})",
+      "render3d.createScene()",
+      "render3d.createCamera(float(70.0))",
+      "cube = render3d.createCube(float(1.6))",
+      "angle = float(0.0)",
+      "",
+      "while render3d.isOpen() and not render3d.closeRequested() then:",
+      "    angle = angle + render3d.deltaTime()",
+      "    render3d.setRotation(cube, angle, angle * float(0.7), angle * float(0.25))",
+      "    render3d.render()",
+      "",
+      "render3d.close()"
+    ],
+    "description": "Basic 3D cube render loop"
+  }
+}
