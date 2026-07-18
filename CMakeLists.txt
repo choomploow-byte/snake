@@ -180,7 +180,8 @@ set_tests_properties(phase7_top_level_await_failure PROPERTIES WILL_FAIL TRUE)
 add_test(NAME phase8_network_runtime COMMAND SNK test ${CMAKE_SOURCE_DIR}/tests/phase8_network.snk --headless)
 add_test(NAME phase9_storage_runtime COMMAND SNK test ${CMAKE_SOURCE_DIR}/tests/phase9_storage.snk --headless)
 add_test(NAME phase10_discord_runtime COMMAND SNK test ${CMAKE_SOURCE_DIR}/tests/phase10_discord.snk --headless)
-set_tests_properties(phase9_storage_runtime phase10_discord_runtime
+add_test(NAME discord_feature_bot_example COMMAND SNK run ${CMAKE_SOURCE_DIR}/examples/discord_bot.snk --headless -- --self-test)
+set_tests_properties(phase9_storage_runtime phase10_discord_runtime discord_feature_bot_example
                      PROPERTIES WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
 add_test(NAME phase11_operations_runtime COMMAND SNK test ${CMAKE_SOURCE_DIR}/tests/phase11_operations.snk --headless)
 add_test(NAME phase12_automation_runtime COMMAND SNK test ${CMAKE_SOURCE_DIR}/tests/phase12_automation.snk --headless)

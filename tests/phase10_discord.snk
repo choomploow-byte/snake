@@ -84,3 +84,53 @@ fn test_per_guild_configuration() -> void then:
     assert(json_guilds.get(str("guild-a"), str("channel"), fallback = str("none")) == str("general"))
     json_store.close()
     file.delete(str("phase10-guild-config.json"))
+
+fn test_rich_messages_components_and_interaction_lifecycle() -> void then:
+    bot.clear_sent()
+
+    embed = dict()
+    embed.set(str("title"), str("Snake bot"))
+    embed.set(str("description"), str("Rich Discord payloads work."))
+    embed.set(str("color"), int(2067276))
+
+    button = dict()
+    button.set(str("type"), int(2))
+    button.set(str("style"), int(1))
+    button.set(str("label"), str("Vote"))
+    button.set(str("custom_id"), str("vote_yes"))
+    row = dict()
+    row.set(str("type"), int(1))
+    row.set(str("components"), list(button))
+
+    payload = dict()
+    payload.set(str("content"), str("A rich message"))
+    payload.set(str("embeds"), list(embed))
+    payload.set(str("components"), list(row))
+    bot.send(str("channel-rich"), payload)
+
+    interaction = dict()
+    interaction.set(str("id"), str("interaction-rich"))
+    interaction.set(str("token"), str("mock-token"))
+    interaction.set(str("application_id"), str("application-1"))
+    bot.respond(interaction, payload)
+    bot.update(interaction, payload)
+    bot.defer(interaction, bool(true))
+    bot.followup(interaction, str("Followup message"))
+
+    saw_rich_send = false
+    saw_update = false
+    saw_ephemeral_defer = false
+    saw_followup = false
+    for item in bot.sent_messages() then:
+        if item.kind == str("send") then:
+            saw_rich_send = list.length(item.payload.get(str("embeds"))) == int(1) and list.length(item.payload.get(str("components"))) == int(1)
+        if item.kind == str("update") then:
+            saw_update = item.text == str("A rich message")
+        if item.kind == str("defer") then:
+            saw_ephemeral_defer = item.payload.get(str("flags")) == int(64)
+        if item.kind == str("followup") then:
+            saw_followup = item.text == str("Followup message")
+    assert(saw_rich_send)
+    assert(saw_update)
+    assert(saw_ephemeral_defer)
+    assert(saw_followup)

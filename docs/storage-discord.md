@@ -24,6 +24,35 @@ Common REST paths are `send`, `reply`, `respond`, and `discord.webhook.send`.
 Rate-limit responses are delayed/retried internally and sustained lockout uses
 category `rate_limited`.
 
+`send`, `reply`, and `respond` accept either a plain string or a Discord message
+dictionary. Rich dictionaries can contain `content`, `embeds`, `components`,
+`allowed_mentions`, and other Discord message fields. `update` replaces the
+source message after a component interaction, `defer` acknowledges work that
+will take longer than Discord's response window, and `followup` sends another
+message after an interaction. Mock-client records expose the normalized rich
+dictionary as `record.payload` while retaining `record.text` for compatibility.
+
+```snk
+embed = dict()
+embed.set(str("title"), str("Vote now"))
+embed.set(str("description"), str("Choose an answer below."))
+
+button = dict()
+button.set(str("type"), int(2))
+button.set(str("style"), int(3))
+button.set(str("label"), str("Yes"))
+button.set(str("custom_id"), str("vote:yes"))
+
+row = dict()
+row.set(str("type"), int(1))
+row.set(str("components"), list(button))
+
+response = dict()
+response.set(str("embeds"), list(embed))
+response.set(str("components"), list(row))
+bot.respond(interaction, response)
+```
+
 Gateway intents are inferred from the callbacks registered before `start()` or
 `run()`. Slash interactions use only the standard guild intent. Message-content,
 member, and presence-style features may require their corresponding privileged
@@ -39,4 +68,19 @@ tests without a token.
 
 Slash command descriptors can be queued with `register_slash_command`, inspected
 in mocks, and published through the Discord REST API after a real gateway READY.
-The real gateway path was not tested against a live bot account for this release.
+
+The included `examples/discord_bot.snk` is a complete feature bot with 15 slash
+commands, rich embeds, quick-action buttons, live polls, games, user/server
+information, runtime statistics, and optional welcome messages. Set
+`DISCORD_GUILD_ID` for immediate command publication while developing. Set
+`DISCORD_WELCOME_CHANNEL_ID` to enable welcomes; this also requires the Server
+Members Intent on the bot's Discord Developer Portal page.
+
+Run its token-free offline integration check with:
+
+```powershell
+SNK run examples/discord_bot.snk --headless -- --self-test
+```
+
+The gateway and interaction response path have also been verified with a real
+bot account in a private test server.

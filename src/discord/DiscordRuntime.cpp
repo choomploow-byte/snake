@@ -116,7 +116,9 @@ Value discordRequest(const std::string& method, const std::string& url,
     network::HttpOptions options;
     options.timeoutMilliseconds = 15000;
     options.headers = Value::dictionary();
-    dictionarySet(options.headers, "authorization", Value::string("Bot " + token));
+    if (!token.empty()) {
+        dictionarySet(options.headers, "authorization", Value::string("Bot " + token));
+    }
     dictionarySet(options.headers, "content-type", Value::string("application/json"));
     const std::string body = payload.type == ValueType::None ? "" : json::stringify(payload, location);
     for (int attempt = 0; attempt < 6; ++attempt) {
@@ -151,6 +153,42 @@ Value contentPayload(const std::string& text) {
     Value payload = Value::dictionary();
     dictionarySet(payload, "content", Value::string(text));
     return payload;
+}
+
+Value messagePayload(const Value& message, const SourceLocation& location,
+                     const std::string& context) {
+    if (message.type == ValueType::Str) {
+        return contentPayload(std::get<std::string>(message.data));
+    }
+    if (message.type != ValueType::Dict) {
+        throw SnakeError(ErrorKind::Type, location,
+                         context + " expected str or dict, got " + message.typeName() + ".");
+    }
+    Value payload = Value::dictionary();
+    const auto source = std::get<std::shared_ptr<ValueDictionary>>(message.data);
+    for (const auto& [key, value] : source->entries) dictionarySet(payload, key, value);
+
+    const Value content = field(payload, "content", location, false);
+    if (content.type != ValueType::None && content.type != ValueType::Str) {
+        throw SnakeError(ErrorKind::Type, location, context + " content field expected str.");
+    }
+    const Value embeds = field(payload, "embeds", location, false);
+    if (embeds.type != ValueType::None && embeds.type != ValueType::List) {
+        throw SnakeError(ErrorKind::Type, location, context + " embeds field expected list.");
+    }
+    const Value components = field(payload, "components", location, false);
+    if (components.type != ValueType::None && components.type != ValueType::List) {
+        throw SnakeError(ErrorKind::Type, location, context + " components field expected list.");
+    }
+    return payload;
+}
+
+std::string payloadText(const Value& payload) {
+    const auto dictionary = std::get<std::shared_ptr<ValueDictionary>>(payload.data);
+    const auto found = std::find_if(dictionary->entries.begin(), dictionary->entries.end(),
+                                    [](const auto& item) { return item.first == "content"; });
+    if (found == dictionary->entries.end() || found->second.type != ValueType::Str) return {};
+    return std::get<std::string>(found->second.data);
 }
 
 std::string gatewayCloseDescription(std::int64_t code) {
@@ -250,27 +288,63 @@ public:
         if (method == "send") {
             requireCount(args, 2, named, location, "discord_client.send");
             return send(interpreter, "send", stringValue(args[0], location, "channel id"),
-                        stringValue(args[1], location, "message text"), Value::none(), location);
+                        args[1], Value::none(), location);
         }
         if (method == "reply") {
             requireCount(args, 2, named, location, "discord_client.reply");
             const std::string channel = stringValue(field(args[0], "channel_id", location), location, "message channel_id");
-            return send(interpreter, "reply", channel, stringValue(args[1], location, "reply text"), args[0], location);
+            return send(interpreter, "reply", channel, args[1], args[0], location);
         }
-        if (method == "respond") {
-            requireCount(args, 2, named, location, "discord_client.respond");
+        if (method == "respond" || method == "update") {
+            requireCount(args, 2, named, location, "discord_client." + std::string(method));
             const std::string id = stringValue(field(args[0], "id", location), location, "interaction id");
             const std::string interactionToken = stringValue(field(args[0], "token", location), location, "interaction token");
-            const std::string text = stringValue(args[1], location, "interaction response text");
-            if (mock_) return record("respond", id, text, args[0]);
-            Value data = Value::dictionary();
-            dictionarySet(data, "content", Value::string(text));
+            Value data = messagePayload(args[1], location, "interaction response");
+            if (mock_) return record(std::string(method), id, data, args[0]);
             Value payload = Value::dictionary();
-            dictionarySet(payload, "type", Value::integer(4));
+            dictionarySet(payload, "type", Value::integer(method == "respond" ? 4 : 7));
             dictionarySet(payload, "data", data);
             return async::start([id, interactionToken, payload, location] {
                 return discordRequest("POST", std::string(kDiscordApi) + "/interactions/" + id + "/" +
                                       interactionToken + "/callback", payload, "", location);
+            }, location);
+        }
+        if (method == "defer") {
+            if (args.empty() || args.size() > 2 || !named.empty()) {
+                throw SnakeError(ErrorKind::Runtime, location,
+                                 "discord_client.defer expects interaction and optional ephemeral bool.");
+            }
+            const std::string id = stringValue(field(args[0], "id", location), location, "interaction id");
+            const std::string interactionToken = stringValue(field(args[0], "token", location), location, "interaction token");
+            bool ephemeral = false;
+            if (args.size() == 2) {
+                if (args[1].type != ValueType::Bool) {
+                    throw SnakeError(ErrorKind::Type, location, "discord_client.defer ephemeral flag expected bool.");
+                }
+                ephemeral = std::get<bool>(args[1].data);
+            }
+            Value data = Value::dictionary();
+            if (ephemeral) dictionarySet(data, "flags", Value::integer(64));
+            if (mock_) return record("defer", id, data, args[0]);
+            Value payload = Value::dictionary();
+            dictionarySet(payload, "type", Value::integer(5));
+            dictionarySet(payload, "data", data);
+            return async::start([id, interactionToken, payload, location] {
+                return discordRequest("POST", std::string(kDiscordApi) + "/interactions/" + id + "/" +
+                                      interactionToken + "/callback", payload, "", location);
+            }, location);
+        }
+        if (method == "followup") {
+            requireCount(args, 2, named, location, "discord_client.followup");
+            const std::string applicationId = stringValue(field(args[0], "application_id", location), location,
+                                                          "interaction application_id");
+            const std::string interactionToken = stringValue(field(args[0], "token", location), location,
+                                                             "interaction token");
+            Value payload = messagePayload(args[1], location, "interaction followup");
+            if (mock_) return record("followup", applicationId, payload, args[0]);
+            return async::start([applicationId, interactionToken, payload, location] {
+                return discordRequest("POST", std::string(kDiscordApi) + "/webhooks/" + applicationId + "/" +
+                                      interactionToken, payload, "", location);
             }, location);
         }
         if (method == "register_slash_command") {
@@ -468,10 +542,17 @@ public:
 
 private:
     Value send(Interpreter&, const std::string& kind, const std::string& target,
-               const std::string& text, const Value& source,
+               const Value& message, const Value& source,
                const SourceLocation& location) {
-        if (mock_) return record(kind, target, text, source);
-        const Value payload = contentPayload(text);
+        Value payload = messagePayload(message, location, "Discord message");
+        if (kind == "reply") {
+            Value reference = Value::dictionary();
+            dictionarySet(reference, "message_id",
+                          field(source, "id", location));
+            dictionarySet(reference, "fail_if_not_exists", Value::boolean(false));
+            dictionarySet(payload, "message_reference", reference);
+        }
+        if (mock_) return record(kind, target, payload, source);
         const std::string token = token_;
         return async::start([target, payload, token, location] {
             return discordRequest("POST", std::string(kDiscordApi) + "/channels/" + target + "/messages",
@@ -480,11 +561,12 @@ private:
     }
 
     Value record(const std::string& kindName, const std::string& target,
-                 const std::string& text, const Value& source) {
+                 const Value& payload, const Value& source) {
         ValueObject record;
         record.emplace("kind", Value::string(kindName));
         record.emplace("target", Value::string(target));
-        record.emplace("text", Value::string(text));
+        record.emplace("text", Value::string(payloadText(payload)));
+        record.emplace("payload", payload);
         record.emplace("source", source);
         Value value = Value::object(std::move(record));
         sent_.push_back(value);

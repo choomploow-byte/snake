@@ -56,6 +56,25 @@ SNK run examples\phase5_headless_bot.snk --headless -- "My bot"
 SNK run examples\phase5_async_http.snk --headless -- "https://example.com"
 ```
 
+The Discord example includes 15 slash commands, rich embeds, quick-action
+buttons, live polls, games, member/server utilities, statistics, and optional
+welcome messages:
+
+```powershell
+$env:DISCORD_TOKEN = "YOUR_NEW_BOT_TOKEN"
+$env:DISCORD_GUILD_ID = "YOUR_TEST_SERVER_ID"
+SNK run examples\discord_bot.snk
+```
+
+`DISCORD_GUILD_ID` gives near-immediate command updates during development.
+Optionally set `DISCORD_WELCOME_CHANNEL_ID`; welcome events require the Server
+Members Intent in Discord's developer portal. The complete bot can be tested
+without a token or network connection using:
+
+```powershell
+SNK run examples\discord_bot.snk --headless -- --self-test
+```
+
 ## Run
 
 ```powershell

@@ -1,25 +1,434 @@
+self_test = args.get(int(0), fallback = str("")) == str("--self-test")
 token = env.get(str("DISCORD_TOKEN"), fallback = str(""))
-if token == str("") then:
+if token == str("") and not self_test then:
     fail(str("Set DISCORD_TOKEN before starting this bot."))
 
-bot = discord.client(token)
+bot = discord.mock_client()
+if not self_test then:
+    bot = discord.client(token)
 guild_id = env.get(str("DISCORD_GUILD_ID"), fallback = str(""))
+welcome_channel = env.get(str("DISCORD_WELCOME_CHANNEL_ID"), fallback = str(""))
+guilds = dict()
+polls = dict()
+stats = object()
+stats.started_at = time.now()
+stats.commands_used = int(0)
+stats.buttons_used = int(0)
+
+fn make_field(name: str, value: str, inline: bool) -> dict then:
+    field = dict()
+    field.set(str("name"), name)
+    field.set(str("value"), value)
+    field.set(str("inline"), inline)
+    return field
+
+fn make_embed(title: str, description: str, color: int) -> dict then:
+    embed = dict()
+    embed.set(str("title"), title)
+    embed.set(str("description"), description)
+    embed.set(str("color"), color)
+    footer = dict()
+    footer.set(str("text"), str("Powered by Snake 0.1.3"))
+    embed.set(str("footer"), footer)
+    return embed
+
+fn make_button(label: str, custom_id: str, style: int) -> dict then:
+    button = dict()
+    button.set(str("type"), int(2))
+    button.set(str("style"), style)
+    button.set(str("label"), label)
+    button.set(str("custom_id"), custom_id)
+    return button
+
+fn make_row(buttons: list) -> dict then:
+    row = dict()
+    row.set(str("type"), int(1))
+    row.set(str("components"), buttons)
+    return row
+
+fn rich_response(embed: dict, ephemeral: bool) -> dict then:
+    response = dict()
+    response.set(str("embeds"), list(embed))
+    allowed_mentions = dict()
+    allowed_mentions.set(str("parse"), list())
+    response.set(str("allowed_mentions"), allowed_mentions)
+    if ephemeral then:
+        response.set(str("flags"), int(64))
+    return response
+
+fn option_string(data: dict, name: str, fallback: str) -> str then:
+    options = data.get(str("options"), fallback = list())
+    for option in options then:
+        if option.get(str("name"), fallback = str("")) == name then:
+            return str(option.get(str("value"), fallback = fallback))
+    return fallback
+
+fn option_int(data: dict, name: str, fallback: int) -> int then:
+    options = data.get(str("options"), fallback = list())
+    for option in options then:
+        if option.get(str("name"), fallback = str("")) == name then:
+            return int(option.get(str("value"), fallback = fallback))
+    return fallback
+
+fn string_at(values: list, target: int, fallback: str) -> str then:
+    index = int(0)
+    for value in values then:
+        if index == target then:
+            return str(value)
+        index += int(1)
+    return fallback
+
+fn random_string(values: list) -> str then:
+    last = list.length(values) - int(1)
+    index = cpu.random.number(int(0) t last)
+    return string_at(values, index, str(""))
+
+fn interaction_user(interaction: dict) -> dict then:
+    member = interaction.get(str("member"), fallback = dict())
+    user = member.get(str("user"), fallback = dict())
+    if user.contains(str("id")) then:
+        return user
+    return dict.from_object(object.from_dict(interaction.get(str("user"), fallback = dict())))
+
+fn selected_user(interaction: dict, data: dict) -> dict then:
+    user_id = option_string(data, str("user"), str(""))
+    if user_id != str("") then:
+        resolved = data.get(str("resolved"), fallback = dict())
+        users = resolved.get(str("users"), fallback = dict())
+        if users.contains(user_id) then:
+            return dict.from_object(object.from_dict(users.get(user_id)))
+    return interaction_user(interaction)
+
+fn avatar_url(user: dict) -> str then:
+    user_id = str(user.get(str("id"), fallback = str("0")))
+    avatar = str(user.get(str("avatar"), fallback = str("")))
+    if avatar == str("") or avatar == str("none") then:
+        return str("https://cdn.discordapp.com/embed/avatars/0.png")
+    return str("https://cdn.discordapp.com/avatars/") ++ user_id ++ str("/") ++ avatar ++ str(".png?size=1024")
+
+fn slash_option(name: str, description: str, option_type: str, required: bool) -> dict then:
+    option = dict()
+    option.set(str("name"), name)
+    option.set(str("description"), description)
+    option.set(str("type"), option_type)
+    option.set(str("required"), required)
+    return option
+
+fn slash_choice(name: str, value: str) -> dict then:
+    choice = dict()
+    choice.set(str("name"), name)
+    choice.set(str("value"), value)
+    return choice
+
+fn register_command(name: str, description: str, options: list) -> void then:
+    if guild_id == str("") then:
+        bot.register_slash_command(name, description, options)
+    else:
+        bot.register_slash_command(name, description, options, guild_id)
+
+fn poll_payload(poll_id: str, state: dict) -> dict then:
+    yes_votes = state.get(str("yes"), fallback = int(0))
+    no_votes = state.get(str("no"), fallback = int(0))
+    maybe_votes = state.get(str("maybe"), fallback = int(0))
+    total = yes_votes + no_votes + maybe_votes
+    description = str("### ") ++ state.get(str("question"), fallback = str("Poll")) ++ str("\n\nYes: **") ++ yes_votes ++ str("**\nNo: **") ++ no_votes ++ str("**\nMaybe: **") ++ maybe_votes ++ str("**\n\nTotal votes: **") ++ total ++ str("**")
+    embed = make_embed(str("Community poll"), description, int(2067276))
+    response = rich_response(embed, bool(false))
+    yes_button = make_button(str("Yes (") ++ yes_votes ++ str(")"), str("poll:yes:") ++ poll_id, int(3))
+    no_button = make_button(str("No (") ++ no_votes ++ str(")"), str("poll:no:") ++ poll_id, int(4))
+    maybe_button = make_button(str("Maybe (") ++ maybe_votes ++ str(")"), str("poll:maybe:") ++ poll_id, int(2))
+    response.set(str("components"), list(make_row(list(yes_button, no_button, maybe_button))))
+    return response
+
+fn handle_poll_button(interaction: dict, custom_id: str) -> void then:
+    poll_id = str("")
+    vote = str("")
+    if str.index_of(custom_id, str("poll:yes:")) == int(0) then:
+        poll_id = str.slice(custom_id, int(9), str.len(custom_id))
+        vote = str("yes")
+    else if str.index_of(custom_id, str("poll:no:")) == int(0) then:
+        poll_id = str.slice(custom_id, int(8), str.len(custom_id))
+        vote = str("no")
+    else if str.index_of(custom_id, str("poll:maybe:")) == int(0) then:
+        poll_id = str.slice(custom_id, int(11), str.len(custom_id))
+        vote = str("maybe")
+
+    if poll_id == str("") or not polls.contains(poll_id) then:
+        bot.respond(interaction, rich_response(make_embed(str("Poll expired"), str("This poll is no longer active."), int(15158332)), bool(true)))
+        return
+
+    state = polls.get(poll_id)
+    voters = state.get(str("voters"), fallback = dict())
+    user = interaction_user(interaction)
+    user_id = str(user.get(str("id"), fallback = interaction.get(str("id"), fallback = str("anonymous"))))
+    previous = voters.get(user_id, fallback = str(""))
+    if previous != vote then:
+        if previous != str("") then:
+            state.set(previous, state.get(previous, fallback = int(1)) - int(1))
+        state.set(vote, state.get(vote, fallback = int(0)) + int(1))
+        voters.set(user_id, vote)
+        state.set(str("voters"), voters)
+    bot.update(interaction, poll_payload(poll_id, state))
+
+fn handle_quick_button(interaction: dict, custom_id: str) -> void then:
+    stats.buttons_used += int(1)
+    if custom_id == str("quick:roll") then:
+        roll = cpu.random.number(int(1) t int(20))
+        bot.respond(interaction, rich_response(make_embed(str("Quick d20"), str("You rolled **") ++ roll ++ str("**."), int(3447003)), bool(true)))
+    else if custom_id == str("quick:coin") then:
+        result = str("Heads")
+        if cpu.random.bool() then:
+            result = str("Tails")
+        bot.respond(interaction, rich_response(make_embed(str("Coin flip"), str("The coin landed on **") ++ result ++ str("**."), int(15844367)), bool(true)))
+    else if custom_id == str("quick:fact") then:
+        facts = list(str("Honey never spoils."), str("Octopuses have three hearts."), str("A day on Venus is longer than its year."), str("Bananas are berries, but strawberries are not."), str("The Eiffel Tower grows slightly in summer heat."))
+        bot.respond(interaction, rich_response(make_embed(str("Random fact"), random_string(facts), int(10181046)), bool(true)))
+
+fn handle_component(interaction: dict, data: dict) -> void then:
+    custom_id = data.get(str("custom_id"), fallback = str(""))
+    if str.index_of(custom_id, str("poll:")) == int(0) then:
+        handle_poll_button(interaction, custom_id)
+    else:
+        handle_quick_button(interaction, custom_id)
+
+fn handle_command(interaction: dict, data: dict) -> void then:
+    command_name = data.get(str("name"), fallback = str(""))
+    stats.commands_used += int(1)
+
+    if command_name == str("help") then:
+        description = str("**Games**\n`/roll` `/coinflip` `/rps` `/eightball`\n\n**Utilities**\n`/choose` `/number` `/poll` `/userinfo` `/avatar` `/serverinfo`\n\n**Bot**\n`/ping` `/botstats` `/quote` `/fact`")
+        response = rich_response(make_embed(str("Snake Bot command center"), description, int(2067276)), bool(true))
+        response.set(str("components"), list(make_row(list(make_button(str("Roll a d20"), str("quick:roll"), int(1)), make_button(str("Flip a coin"), str("quick:coin"), int(2)), make_button(str("Random fact"), str("quick:fact"), int(3))))))
+        bot.respond(interaction, response)
+    else if command_name == str("ping") then:
+        uptime = int(time.now() - stats.started_at)
+        embed = make_embed(str("Pong"), str("Gateway connected and responding."), int(5763719))
+        embed.set(str("fields"), list(make_field(str("Uptime"), uptime ++ str(" seconds"), bool(true)), make_field(str("Commands served"), str(stats.commands_used), bool(true))))
+        bot.respond(interaction, rich_response(embed, bool(false)))
+    else if command_name == str("roll") then:
+        sides = option_int(data, str("sides"), int(6))
+        count = option_int(data, str("count"), int(1))
+        rolls = str("")
+        total = int(0)
+        for index in int(1) t count then:
+            roll = cpu.random.number(int(1) t sides)
+            total += roll
+            if rolls != str("") then:
+                rolls = rolls ++ str(" + ")
+            rolls = rolls ++ roll
+        description = str("Rolled **") ++ count ++ str("d") ++ sides ++ str("**\n\n") ++ rolls ++ str("\n\nTotal: **") ++ total ++ str("**")
+        bot.respond(interaction, rich_response(make_embed(str("Dice roller"), description, int(3447003)), bool(false)))
+    else if command_name == str("coinflip") then:
+        result = str("Heads")
+        if cpu.random.bool() then:
+            result = str("Tails")
+        bot.respond(interaction, rich_response(make_embed(str("Coin flip"), str("The coin landed on **") ++ result ++ str("**."), int(15844367)), bool(false)))
+    else if command_name == str("eightball") then:
+        question = option_string(data, str("question"), str("Your question"))
+        answers = list(str("It is certain."), str("Signs point to yes."), str("Most likely."), str("Ask again later."), str("Cannot predict now."), str("Do not count on it."), str("My reply is no."), str("Very doubtful."))
+        description = str("**Question:** ") ++ question ++ str("\n\n**Answer:** ") ++ random_string(answers)
+        bot.respond(interaction, rich_response(make_embed(str("Magic eight ball"), description, int(10181046)), bool(false)))
+    else if command_name == str("choose") then:
+        raw = option_string(data, str("options"), str(""))
+        split_options = str.split(raw, str("|"))
+        choices = list()
+        for item in split_options then:
+            cleaned = str.trim(str(item))
+            if cleaned != str("") then:
+                list.append(choices, cleaned)
+        if list.length(choices) < int(2) then:
+            bot.respond(interaction, rich_response(make_embed(str("Need more choices"), str("Separate at least two choices with `|`."), int(15158332)), bool(true)))
+        else:
+            bot.respond(interaction, rich_response(make_embed(str("I choose"), str("**") ++ random_string(choices) ++ str("**"), int(5763719)), bool(false)))
+    else if command_name == str("rps") then:
+        player = option_string(data, str("choice"), str("rock"))
+        moves = list(str("rock"), str("paper"), str("scissors"))
+        computer = random_string(moves)
+        outcome = str("It is a draw.")
+        if(player == str("rock") and computer == str("scissors")) or(player == str("paper") and computer == str("rock")) or(player == str("scissors") and computer == str("paper")) then:
+            outcome = str("You win!")
+        else if player != computer then:
+            outcome = str("The bot wins this round.")
+        description = str("You chose **") ++ player ++ str("**.\nI chose **") ++ computer ++ str("**.\n\n") ++ outcome
+        bot.respond(interaction, rich_response(make_embed(str("Rock, paper, scissors"), description, int(3447003)), bool(false)))
+    else if command_name == str("number") then:
+        minimum = option_int(data, str("minimum"), int(1))
+        maximum = option_int(data, str("maximum"), int(100))
+        if minimum > maximum then:
+            bot.respond(interaction, rich_response(make_embed(str("Invalid range"), str("Minimum must not be greater than maximum."), int(15158332)), bool(true)))
+        else:
+            number = cpu.random.number(minimum t maximum)
+            bot.respond(interaction, rich_response(make_embed(str("Random number"), str("Your number is **") ++ number ++ str("**."), int(5763719)), bool(false)))
+    else if command_name == str("poll") then:
+        poll_id = interaction.get(str("id"), fallback = str("poll"))
+        state = dict()
+        state.set(str("question"), option_string(data, str("question"), str("Community poll")))
+        state.set(str("yes"), int(0))
+        state.set(str("no"), int(0))
+        state.set(str("maybe"), int(0))
+        state.set(str("voters"), dict())
+        polls.set(poll_id, state)
+        bot.respond(interaction, poll_payload(poll_id, state))
+    else if command_name == str("userinfo") then:
+        user = selected_user(interaction, data)
+        username = str(user.get(str("username"), fallback = str("Unknown user")))
+        user_id = str(user.get(str("id"), fallback = str("Unknown")))
+        is_bot = str(user.get(str("bot"), fallback = bool(false)))
+        embed = make_embed(str("User profile: ") ++ username, str("Discord account information"), int(3447003))
+        embed.set(str("thumbnail"), dict())
+        thumbnail = dict()
+        thumbnail.set(str("url"), avatar_url(user))
+        embed.set(str("thumbnail"), thumbnail)
+        embed.set(str("fields"), list(make_field(str("User ID"), user_id, bool(false)), make_field(str("Bot account"), is_bot, bool(true))))
+        bot.respond(interaction, rich_response(embed, bool(true)))
+    else if command_name == str("avatar") then:
+        user = selected_user(interaction, data)
+        username = str(user.get(str("username"), fallback = str("User")))
+        embed = make_embed(username ++ str("'s avatar"), str("Open the image for the full-size version."), int(10181046))
+        image = dict()
+        image.set(str("url"), avatar_url(user))
+        embed.set(str("image"), image)
+        bot.respond(interaction, rich_response(embed, bool(true)))
+    else if command_name == str("serverinfo") then:
+        current_guild_id = interaction.get(str("guild_id"), fallback = str(""))
+        if current_guild_id == str("") or not guilds.contains(current_guild_id) then:
+            bot.respond(interaction, rich_response(make_embed(str("Server information"), str("Server details are still loading. Try again in a moment."), int(15844367)), bool(true)))
+        else:
+            guild = guilds.get(current_guild_id)
+            guild_name = str(guild.get(str("name"), fallback = str("Unknown server")))
+            members = str(guild.get(str("member_count"), fallback = int(0)))
+            owner = str(guild.get(str("owner_id"), fallback = str("Unknown")))
+            guild_description = str(guild.get(str("description"), fallback = str("Discord server details")))
+            if guild_description == str("none") or guild_description == str("") then:
+                guild_description = str("Discord server details")
+            embed = make_embed(guild_name, guild_description, int(2067276))
+            embed.set(str("fields"), list(make_field(str("Members"), members, bool(true)), make_field(str("Owner ID"), owner, bool(true)), make_field(str("Server ID"), current_guild_id, bool(false))))
+            bot.respond(interaction, rich_response(embed, bool(false)))
+    else if command_name == str("botstats") then:
+        uptime = int(time.now() - stats.started_at)
+        description = str("Uptime: **") ++ uptime ++ str(" seconds**\nCommands served: **") ++ stats.commands_used ++ str("**\nButtons pressed: **") ++ stats.buttons_used ++ str("**\nServers cached: **") ++ list.length(guilds.keys()) ++ str("**\nActive polls: **") ++ list.length(polls.keys()) ++ str("**")
+        bot.respond(interaction, rich_response(make_embed(str("Snake Bot statistics"), description, int(2067276)), bool(false)))
+    else if command_name == str("quote") then:
+        quotes = list(str("The secret of getting ahead is getting started. - Mark Twain"), str("Simplicity is the soul of efficiency. - Austin Freeman"), str("Great things are done by a series of small things brought together. - Vincent van Gogh"), str("The best way out is always through. - Robert Frost"), str("Stay hungry, stay foolish. - Stewart Brand"))
+        bot.respond(interaction, rich_response(make_embed(str("Quote"), random_string(quotes), int(15844367)), bool(false)))
+    else if command_name == str("fact") then:
+        facts = list(str("Honey never spoils."), str("Octopuses have three hearts."), str("A day on Venus is longer than its year."), str("Bananas are berries, but strawberries are not."), str("The Eiffel Tower grows slightly in summer heat."))
+        bot.respond(interaction, rich_response(make_embed(str("Random fact"), random_string(facts), int(10181046)), bool(false)))
+    else:
+        bot.respond(interaction, rich_response(make_embed(str("Unknown command"), str("Use `/help` to see everything I can do."), int(15158332)), bool(true)))
 
 fn handle_interaction(interaction: dict) -> void then:
     data = interaction.get(str("data"), fallback = dict())
-    command_name = data.get(str("name"), fallback = str(""))
-    if command_name == str("ping") then:
-        bot.respond(interaction, str("Pong from Snake!"))
+    custom_id = data.get(str("custom_id"), fallback = str(""))
+    if custom_id != str("") then:
+        handle_component(interaction, data)
+    else:
+        handle_command(interaction, data)
 
 fn handle_ready(event: dict) -> void then:
-    console.print(str("Snake Discord bot is online."))
+    user = event.get(str("user"), fallback = dict())
+    username = user.get(str("username"), fallback = str("Snake Bot"))
+    console.print(str("Connected as ") ++ username ++ str(". Slash commands are ready."))
 
-if guild_id == str("") then:
-    bot.register_slash_command(str("ping"), str("Check whether the bot is online"), list())
-else:
-    bot.register_slash_command(str("ping"), str("Check whether the bot is online"), list(), guild_id)
+fn handle_guild_create(guild: dict) -> void then:
+    guild_id_value = guild.get(str("id"), fallback = str(""))
+    if guild_id_value != str("") then:
+        guilds.set(guild_id_value, guild)
+
+fn handle_member_add(member: dict) -> void then:
+    user = member.get(str("user"), fallback = dict())
+    username = user.get(str("username"), fallback = str("New member"))
+    embed = make_embed(str("Welcome, ") ++ username ++ str("!"), str("We are glad you joined. Use `/help` to meet the bot."), int(5763719))
+    bot.send(welcome_channel, rich_response(embed, bool(false)))
+
+fn mock_command(id: str, name: str, options: list) -> dict then:
+    data = dict()
+    data.set(str("name"), name)
+    data.set(str("options"), options)
+    user = dict()
+    user.set(str("id"), str("user-1"))
+    user.set(str("username"), str("SnakeTester"))
+    member = dict()
+    member.set(str("user"), user)
+    interaction = dict()
+    interaction.set(str("id"), id)
+    interaction.set(str("token"), str("mock-token"))
+    interaction.set(str("application_id"), str("mock-application"))
+    interaction.set(str("guild_id"), str("guild-test"))
+    interaction.set(str("data"), data)
+    interaction.set(str("member"), member)
+    return interaction
+
+fn run_self_test() -> void then:
+    guild = dict()
+    guild.set(str("id"), str("guild-test"))
+    guild.set(str("name"), str("Snake Test Server"))
+    guild.set(str("member_count"), int(42))
+    guild.set(str("owner_id"), str("owner-1"))
+    bot.emit(str("guild_create"), guild)
+
+    bot.emit(str("interaction_create"), mock_command(str("help-1"), str("help"), list()))
+    bot.emit(str("interaction_create"), mock_command(str("roll-1"), str("roll"), list()))
+    bot.emit(str("interaction_create"), mock_command(str("poll-1"), str("poll"), list()))
+    bot.emit(str("interaction_create"), mock_command(str("server-1"), str("serverinfo"), list()))
+
+    component_data = dict()
+    component_data.set(str("custom_id"), str("poll:yes:poll-1"))
+    component = mock_command(str("component-1"), str(""), list())
+    component.set(str("data"), component_data)
+    bot.emit(str("interaction_create"), component)
+
+    assert(list.length(bot.registered_commands()) == int(15))
+    assert(list.length(bot.sent_messages()) == int(5))
+    saw_live_poll = false
+    for message in bot.sent_messages() then:
+        if message.kind == str("update") then:
+            saw_live_poll = list.length(message.payload.get(str("components"), fallback = list())) == int(1)
+    assert(saw_live_poll)
+    console.print(str("Discord feature bot self-test passed: 15 commands and live components."))
+
+roll_sides = slash_option(str("sides"), str("Number of sides on each die"), str("int"), bool(false))
+roll_sides.set(str("min_value"), int(2))
+roll_sides.set(str("max_value"), int(1000))
+roll_count = slash_option(str("count"), str("Number of dice to roll"), str("int"), bool(false))
+roll_count.set(str("min_value"), int(1))
+roll_count.set(str("max_value"), int(10))
+number_minimum = slash_option(str("minimum"), str("Smallest possible number"), str("int"), bool(false))
+number_maximum = slash_option(str("maximum"), str("Largest possible number"), str("int"), bool(false))
+rps_choice = slash_option(str("choice"), str("Choose your move"), str("string"), bool(true))
+rps_choice.set(str("choices"), list(slash_choice(str("Rock"), str("rock")), slash_choice(str("Paper"), str("paper")), slash_choice(str("Scissors"), str("scissors"))))
+user_option = slash_option(str("user"), str("User to inspect; defaults to you"), str("user"), bool(false))
+
+register_command(str("help"), str("Show every bot command and quick action"), list())
+register_command(str("ping"), str("Check bot status and uptime"), list())
+register_command(str("roll"), str("Roll one or more dice"), list(roll_sides, roll_count))
+register_command(str("coinflip"), str("Flip a coin"), list())
+register_command(str("eightball"), str("Ask the magic eight ball a question"), list(slash_option(str("question"), str("Question to ask"), str("string"), bool(true))))
+register_command(str("choose"), str("Choose between options separated by a vertical bar"), list(slash_option(str("options"), str("Example: pizza | tacos | pasta"), str("string"), bool(true))))
+register_command(str("rps"), str("Play rock, paper, scissors"), list(rps_choice))
+register_command(str("number"), str("Generate a random number in a range"), list(number_minimum, number_maximum))
+register_command(str("poll"), str("Create a live button poll"), list(slash_option(str("question"), str("Question for the community"), str("string"), bool(true))))
+register_command(str("userinfo"), str("Show information about a Discord user"), list(user_option))
+register_command(str("avatar"), str("Show a Discord user's avatar"), list(user_option))
+register_command(str("serverinfo"), str("Show information about this server"), list())
+register_command(str("botstats"), str("Show bot runtime statistics"), list())
+register_command(str("quote"), str("Get a random quote"), list())
+register_command(str("fact"), str("Get a random fact"), list())
+
 bot.on_ready(handle_ready)
+bot.on_guild_create(handle_guild_create)
 bot.on_interaction_create(handle_interaction)
+if welcome_channel != str("") and not self_test then:
+    bot.on_guild_member_add(handle_member_add)
 
-console.print(str("Connecting to Discord..."))
-bot.run()
+if self_test then:
+    run_self_test()
+else:
+    console.print(str("Connecting to Discord with 15 slash commands..."))
+    if guild_id == str("") then:
+        console.print(str("Publishing globally; new commands can take time to appear."))
+    else:
+        console.print(str("Publishing commands instantly to guild ") ++ guild_id ++ str("."))
+    if welcome_channel != str("") then:
+        console.print(str("Welcome messages enabled for channel ") ++ welcome_channel ++ str("."))
+    bot.run()

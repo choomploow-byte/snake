@@ -213,6 +213,12 @@ server.listen(int(8080))
 scheduler.every(float(3600.0), hourly_job)
 task.run()</code></pre>
         <p>Route callbacks, WebSocket callbacks, Discord events, scheduled jobs, and <code>events.emit</code> handlers all execute on the same deterministic Snake loop. SQLite and native blocking operations use the shared worker pool when started asynchronously.</p>
+        <h3>Rich Discord Bots</h3>
+        <pre><code>$env:DISCORD_TOKEN = "YOUR_NEW_BOT_TOKEN"
+$env:DISCORD_GUILD_ID = "YOUR_TEST_SERVER_ID"
+SNK run examples\discord_bot.snk</code></pre>
+        <p>The feature-bot example registers 15 slash commands and includes embeds, quick-action buttons, live polls, dice and choice games, user/server information, statistics, and optional welcome messages. Discord message methods accept either text or rich dictionaries; component handlers can call <code>update</code>, long operations can <code>defer</code>, and completed interactions can send a <code>followup</code>.</p>
+        <p>Use <code>SNK run examples\discord_bot.snk --headless -- --self-test</code> to run its complete token-free mock integration check.</p>
       </section>
 
       <section data-title="Formatting">
