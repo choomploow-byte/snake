@@ -1,0 +1,11 @@
+fn download() -> void then:
+    url = args.get(int(0), fallback = str("https://example.com"))
+    request = net.http.start_get(url, dict(), int(10000))
+    task.await_http(request)
+    response = net.http.result(request)
+    console.print("HTTP status: " ++ response.status)
+    console.print(response.body)
+
+download_task = task.start(download)
+task.run()
+assert(task.is_done(download_task))

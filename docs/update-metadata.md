@@ -6,14 +6,14 @@ Example:
 
 ```text
 format=snake-release-v1
-version=0.1.1
+version=0.1.2
 platform=Windows
 architecture=x64
-installer_url=https://example.com/Snake-Setup-0.1.1-Windows-x64.exe
+installer_url=https://example.com/Snake-Setup-0.1.2-Windows-x64.exe
 installer_sha256=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
-vsix_url=https://example.com/Snake-Language-Support-0.1.1.vsix
+vsix_url=https://example.com/Snake-Language-Support-0.1.2.vsix
 vsix_sha256=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
-release_notes_url=https://example.com/releases/0.1.1.html
+release_notes_url=https://example.com/releases/0.1.2.html
 ```
 
 Rules:

@@ -1,1 +1,9 @@
-console.print("Hello from a Snake project")
+inventory = dict()
+inventory.set(str("sword"), int(1))
+inventory.set(str("potion"), int(3))
+
+low, high = bounds(int(2), int(9))
+
+console.print(project_greeting(str("Explorer")))
+console.print("Items: " ++ inventory.keys())
+console.print("Bounds: " ++ low ++ " through " ++ high)

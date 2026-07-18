@@ -29,8 +29,11 @@ private:
     StmtPtr declaration();
     StmtPtr statement();
     StmtPtr functionDeclaration();
+    StmtPtr enumDeclaration();
     StmtPtr ifStatement();
     StmtPtr whileStatement();
+    StmtPtr forStatement();
+    StmtPtr tryCatchStatement();
     StmtPtr returnStatement();
     Block block();
     void consumeThenColon();
@@ -49,6 +52,9 @@ private:
     ExprPtr primary();
 
     BinaryOp binaryOpFromToken(TokenKind kind, const SourceLocation& location) const;
+    AssignmentOp assignmentOpFromToken(TokenKind kind, const SourceLocation& location) const;
+    bool isAssignmentOperator(TokenKind kind) const;
+    bool isAssignable(const Expr& expr) const;
 
     std::vector<Token> tokens_;
     std::string source_;

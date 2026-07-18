@@ -29,14 +29,18 @@ std::vector<Token> Lexer::tokenize() {
             }
             if (peek() == '\n') {
                 advance();
-                newline();
+                if (groupingDepth_ == 0) {
+                    newline();
+                }
                 continue;
             }
             if (peek() == '~' && peekNext() == '~') {
                 skipComment();
                 continue;
             }
-            handleIndentation(indent, indentLine);
+            if (groupingDepth_ == 0) {
+                handleIndentation(indent, indentLine);
+            }
             atLineStart_ = false;
         }
 
@@ -87,7 +91,8 @@ bool Lexer::match(char expected) {
 }
 
 void Lexer::add(TokenKind kind, std::string lexeme, std::size_t line, std::size_t column) {
-    tokens_.push_back(Token{kind, std::move(lexeme), SourceLocation(fileName_, line, column)});
+    const std::size_t length = lexeme.empty() ? 1 : lexeme.size();
+    tokens_.push_back(Token{kind, std::move(lexeme), SourceLocation(fileName_, line, column, length)});
 }
 
 void Lexer::handleIndentation(const std::string& indent, std::size_t line) {
@@ -136,24 +141,32 @@ void Lexer::scanToken(std::size_t lineStartColumn) {
     case '\r':
         break;
     case '\n':
-        newline();
+        if (groupingDepth_ == 0) {
+            newline();
+        }
         break;
     case '(':
+        ++groupingDepth_;
         add(TokenKind::LeftParen, "(", startLine, startColumn);
         break;
     case ')':
+        if (groupingDepth_ > 0) --groupingDepth_;
         add(TokenKind::RightParen, ")", startLine, startColumn);
         break;
     case '[':
+        ++groupingDepth_;
         add(TokenKind::LeftBracket, "[", startLine, startColumn);
         break;
     case ']':
+        if (groupingDepth_ > 0) --groupingDepth_;
         add(TokenKind::RightBracket, "]", startLine, startColumn);
         break;
     case '{':
+        ++groupingDepth_;
         add(TokenKind::LeftBrace, "{", startLine, startColumn);
         break;
     case '}':
+        if (groupingDepth_ > 0) --groupingDepth_;
         add(TokenKind::RightBrace, "}", startLine, startColumn);
         break;
     case ',':
@@ -168,6 +181,8 @@ void Lexer::scanToken(std::size_t lineStartColumn) {
     case '+':
         if (match('+')) {
             add(TokenKind::PlusPlus, "++", startLine, startColumn);
+        } else if (match('=')) {
+            add(TokenKind::PlusEqual, "+=", startLine, startColumn);
         } else {
             add(TokenKind::Plus, "+", startLine, startColumn);
         }
@@ -175,18 +190,23 @@ void Lexer::scanToken(std::size_t lineStartColumn) {
     case '-':
         if (match('>')) {
             add(TokenKind::Arrow, "->", startLine, startColumn);
+        } else if (match('=')) {
+            add(TokenKind::MinusEqual, "-=", startLine, startColumn);
         } else {
             add(TokenKind::Minus, "-", startLine, startColumn);
         }
         break;
     case '*':
-        add(TokenKind::Star, "*", startLine, startColumn);
+        if (match('=')) add(TokenKind::StarEqual, "*=", startLine, startColumn);
+        else add(TokenKind::Star, "*", startLine, startColumn);
         break;
     case '/':
-        add(TokenKind::Slash, "/", startLine, startColumn);
+        if (match('=')) add(TokenKind::SlashEqual, "/=", startLine, startColumn);
+        else add(TokenKind::Slash, "/", startLine, startColumn);
         break;
     case '%':
-        add(TokenKind::Percent, "%", startLine, startColumn);
+        if (match('=')) add(TokenKind::PercentEqual, "%=", startLine, startColumn);
+        else add(TokenKind::Percent, "%", startLine, startColumn);
         break;
     case '=':
         if (match('=')) {
@@ -304,12 +324,18 @@ void Lexer::scanIdentifier(char first, std::size_t startLine, std::size_t startC
         {"then", TokenKind::KeywordThen},
         {"else", TokenKind::KeywordElse},
         {"while", TokenKind::KeywordWhile},
+        {"for", TokenKind::KeywordFor},
+        {"in", TokenKind::KeywordIn},
         {"break", TokenKind::KeywordBreak},
         {"continue", TokenKind::KeywordContinue},
         {"and", TokenKind::KeywordAnd},
         {"or", TokenKind::KeywordOr},
         {"not", TokenKind::KeywordNot},
         {"fn", TokenKind::KeywordFn},
+        {"const", TokenKind::KeywordConst},
+        {"enum", TokenKind::KeywordEnum},
+        {"try", TokenKind::KeywordTry},
+        {"catch", TokenKind::KeywordCatch},
         {"return", TokenKind::KeywordReturn},
         {"true", TokenKind::KeywordTrue},
         {"false", TokenKind::KeywordFalse},
@@ -326,7 +352,9 @@ void Lexer::skipComment() {
     }
     if (!isAtEnd() && peek() == '\n') {
         advance();
-        newline();
+        if (groupingDepth_ == 0) {
+            newline();
+        }
     }
 }
 

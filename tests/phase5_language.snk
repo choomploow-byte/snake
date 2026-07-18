@@ -1,0 +1,18 @@
+fn background_step() -> void then:
+    task.wait(float(0.002))
+
+fn test_json_dictionary_round_trip() -> void then:
+    data = json.parse(str("{\"name\":\"Snake\",\"count\":3}"))
+    assert(data.get(str("name")) == str("Snake"))
+    assert(data.get(str("count")) == int(3))
+    assert(json.stringify(data) == str("{\"name\":\"Snake\",\"count\":3}"))
+
+fn test_cooperative_task_completion() -> void then:
+    handle = task.start(background_step)
+    assert(not task.is_done(handle))
+    task.run()
+    assert(task.is_done(handle))
+
+fn test_process_fallbacks() -> void then:
+    assert(args.get(int(99), fallback = str("missing")) == str("missing"))
+    assert(env.get(str("SNAKE_VARIABLE_THAT_IS_NOT_SET"), fallback = int(42)) == int(42))

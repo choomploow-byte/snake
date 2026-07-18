@@ -1,8 +1,8 @@
 {
   "name": "snake-language",
   "displayName": "Snake Language Support",
-  "description": "Language support for Snake .snk files: highlighting, formatting, completions, diagnostics, hovers, symbols, and run/check commands.",
-  "version": "0.1.1",
+  "description": "Complete Snake .snk editing with highlighting, formatting, LSP diagnostics, completions, hovers, navigation, and native debugging.",
+  "version": "0.1.2",
   "publisher": "snake",
   "license": "MIT",
   "icon": "images/snake-icon.png",
@@ -11,13 +11,17 @@
   },
   "categories": [
     "Programming Languages",
+    "Debuggers",
     "Formatters",
     "Snippets"
   ],
   "activationEvents": [
     "onLanguage:snake",
     "onCommand:snake.runFile",
-    "onCommand:snake.checkFile"
+    "onCommand:snake.checkFile",
+    "onCommand:snake.testFile",
+    "onCommand:snake.debugFile",
+    "onDebug:snake"
   ],
   "main": "./extension.js",
   "contributes": {
@@ -45,6 +49,47 @@
       {
         "language": "snake",
         "path": "./snippets/snake.code-snippets"
+      }
+    ],
+    "debuggers": [
+      {
+        "type": "snake",
+        "label": "Snake Debugger",
+        "languages": ["snake"],
+        "configurationAttributes": {
+          "launch": {
+            "required": ["program"],
+            "properties": {
+              "program": {
+                "type": "string",
+                "description": "Snake .snk file or snake.project to debug",
+                "default": "${file}"
+              },
+              "args": {
+                "type": "array",
+                "items": { "type": "string" },
+                "default": []
+              },
+              "headless": {
+                "type": "boolean",
+                "default": false
+              },
+              "stopOnEntry": {
+                "type": "boolean",
+                "default": false
+              }
+            }
+          }
+        },
+        "initialConfigurations": [
+          {
+            "type": "snake",
+            "request": "launch",
+            "name": "Debug Snake Program",
+            "program": "${file}",
+            "stopOnEntry": true
+          }
+        ]
       }
     ],
     "configuration": {
@@ -77,8 +122,16 @@
         "title": "Snake: Check Current File"
       },
       {
+        "command": "snake.testFile",
+        "title": "Snake: Test Current File"
+      },
+      {
         "command": "snake.restartDiagnostics",
         "title": "Snake: Restart Diagnostics"
+      },
+      {
+        "command": "snake.debugFile",
+        "title": "Snake: Debug Current File"
       }
     ],
     "menus": {
@@ -90,6 +143,16 @@
         },
         {
           "command": "snake.checkFile",
+          "when": "resourceLangId == snake",
+          "group": "navigation"
+        },
+        {
+          "command": "snake.testFile",
+          "when": "resourceLangId == snake",
+          "group": "navigation"
+        },
+        {
+          "command": "snake.debugFile",
           "when": "resourceLangId == snake",
           "group": "navigation"
         }
@@ -104,6 +167,16 @@
           "command": "snake.checkFile",
           "when": "resourceLangId == snake",
           "group": "1_modification"
+        },
+        {
+          "command": "snake.testFile",
+          "when": "resourceLangId == snake",
+          "group": "1_modification"
+        },
+        {
+          "command": "snake.debugFile",
+          "when": "resourceLangId == snake",
+          "group": "1_modification"
         }
       ],
       "commandPalette": [
@@ -113,6 +186,14 @@
         },
         {
           "command": "snake.checkFile",
+          "when": "resourceLangId == snake"
+        },
+        {
+          "command": "snake.testFile",
+          "when": "resourceLangId == snake"
+        },
+        {
+          "command": "snake.debugFile",
           "when": "resourceLangId == snake"
         }
       ]

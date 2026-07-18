@@ -33,6 +33,7 @@ private:
     std::size_t line_ = 1;
     std::size_t column_ = 1;
     bool atLineStart_ = true;
+    int groupingDepth_ = 0;
     std::vector<int> indentStack_{0};
     std::vector<Token> tokens_;
 };

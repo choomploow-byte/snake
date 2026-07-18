@@ -1,35 +1,65 @@
 # Snake Syntax 0.1
 
 ```snake
-console.print("hello")
+~~ Comments begin with two tildes.
+enum Difficulty then:
+    Easy
+    Normal
+    Hard
 
-score = int(5)
-score = score + 1
+const GAME_NAME = str("Snake")
 
-if score >= 10 then:
-    console.print("high")
-else if score > 0 then:
-    console.print("positive")
+player = object()
+player.name = str("Nova")
+player.hp = int(100)
+player.hp -= int(25)
+
+scores = list(int(10), int(20), int(30))
+total = int()
+for score in scores then:
+    total += score
+
+if total >= int(50) then:
+    console.print(player.name ++ " scored " ++ total)
 else:
-    console.print("zero")
+    console.print("Keep going")
 
-while score > 0 then:
-    score = score - 1
-    if score == 2 then:
+while player.hp > int(0) then:
+    player.hp -= int(1)
+    if player.hp == int(2) then:
         continue
-    if score == 1 then:
+    if player.hp == int(1) then:
         break
 
 fn square(value: int) -> int then:
     return value * value
-
-console.print(square(int(4)))
 ```
 
-`console.input(prompt, lf(type))` accepts `lf(str)`, `lf(int)`, `lf(float)`, and `lf(bool)`.
+Typed console input accepts `lf(str)`, `lf(int)`, `lf(float)`, and `lf(bool)`:
 
 ```snake
 name = console.input("Whats your name", lf(str))
 age = console.input("Whats your age", lf(int))
-console.print(combine("Hello " ++ name ++ ", age " ++ age))
+console.print("Hello " ++ name ++ ", age " ++ age)
+```
+
+Range, validator, and lazy fallback forms can be combined:
+
+```snake
+fn valid_age(age: int) -> bool then:
+    return age != int(13)
+
+age = console.input(
+    "Age: ",
+    lf(int, 1 t 120, valid_age, fallback = int(1))
+)
+```
+
+Catch operational errors with `try`/`catch`; raise one explicitly with `fail(...)`:
+
+```snake
+try then:
+    file.read(str("save.txt"))
+catch err then:
+    console.print(err.message)
 ```

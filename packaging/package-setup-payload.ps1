@@ -19,8 +19,9 @@ if (-not (Test-Path -LiteralPath $snk)) {
 if (-not (Test-Path -LiteralPath $ide)) {
     throw "SnakeIDE.exe is missing. Build Release first."
 }
+& powershell -ExecutionPolicy Bypass -File (Join-Path $repoRoot "tools\vscode-snake\package-vsix.ps1") | Out-Host
 if (-not (Test-Path -LiteralPath $vsix)) {
-    & powershell -ExecutionPolicy Bypass -File (Join-Path $repoRoot "tools\vscode-snake\package-vsix.ps1") | Out-Host
+    throw "VS Code extension package was not created at $vsix."
 }
 
 if (Test-Path -LiteralPath $stageRoot) {

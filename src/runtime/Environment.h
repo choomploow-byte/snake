@@ -14,6 +14,7 @@ struct Variable {
     Value value;
     ValueType declaredType = ValueType::None;
     SourceLocation definedAt;
+    bool isConstant = false;
 };
 
 class Environment {
@@ -22,11 +23,12 @@ public:
 
     void pushScope();
     void popScope();
-    bool define(const std::string& name, Value value, SourceLocation location);
+    bool define(const std::string& name, Value value, SourceLocation location, bool isConstant = false);
     bool assign(const std::string& name, Value value);
     Variable* find(const std::string& name);
     const Variable* find(const std::string& name) const;
     std::vector<std::string> visibleNames() const;
+    std::vector<std::unordered_map<std::string, Variable>> debugScopes() const { return scopes_; }
 
 private:
     std::vector<std::unordered_map<std::string, Variable>> scopes_;

@@ -1,0 +1,2 @@
+fn test_expected_to_fail() -> void then:
+    assert(false)

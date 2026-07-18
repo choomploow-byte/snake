@@ -1,0 +1,24 @@
+fn invalid_key_name() -> void then:
+    input.is_key_down(str("Spce"))
+
+fn test_math_string_and_list_library() -> void then:
+    values = [int(3), int(1), int(2)]
+    list.append(values, int(4))
+    list.sort(values)
+    assert(str(values) == str("[1, 2, 3, 4]"))
+    assert(list.length(values) == int(4))
+    assert(list.contains(values, int(3)))
+    assert(str.trim(str(" snake ")) == str("snake"))
+    assert(str.slice(str("hello"), int(1), int(4)) == str("ell"))
+    assert(math.clamp(int(14), int(0), int(10)) == int(10))
+
+fn test_collision_edges_and_containment() -> void then:
+    assert(render2d.rectangles_overlap(float(0.0), float(0.0), float(10.0), float(10.0), float(10.0), float(2.0), float(2.0), float(2.0)))
+    assert(render2d.rectangles_overlap(float(0.0), float(0.0), float(20.0), float(20.0), float(4.0), float(4.0), float(2.0), float(2.0)))
+    assert(not render2d.rectangles_overlap(float(0.0), float(0.0), float(2.0), float(2.0), float(3.0), float(3.0), float(1.0), float(1.0)))
+    assert(render2d.circle_overlap(float(0.0), float(0.0), float(2.0), float(5.0), float(0.0), float(3.0)))
+
+fn test_checked_input_names() -> void then:
+    assert.raises(invalid_key_name)
+    same_snapshot = input.is_key_down(Key.Space) == input.is_key_down(str("Space"))
+    assert(same_snapshot)

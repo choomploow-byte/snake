@@ -202,7 +202,7 @@ void extractPayload(const std::filesystem::path& zipPath) {
     out.write(static_cast<const char*>(data), size);
 }
 
-void runProcess(const std::wstring& command) {
+void runProcess(const std::wstring& command, bool requireSuccess = true) {
     STARTUPINFOW startup{};
     startup.cb = sizeof(startup);
     PROCESS_INFORMATION process{};
@@ -215,7 +215,7 @@ void runProcess(const std::wstring& command) {
     GetExitCodeProcess(process.hProcess, &exitCode);
     CloseHandle(process.hThread);
     CloseHandle(process.hProcess);
-    if (exitCode != 0) throw std::runtime_error("Helper process failed.");
+    if (requireSuccess && exitCode != 0) throw std::runtime_error("Helper process failed.");
 }
 
 void expandZip(const std::filesystem::path& zip, const std::filesystem::path& destination) {
@@ -230,12 +230,22 @@ void expandZip(const std::filesystem::path& zip, const std::filesystem::path& de
 
 void copyPayload(const std::filesystem::path& stage, const std::filesystem::path& installDir) {
     std::filesystem::create_directories(installDir);
-    for (const auto& entry : std::filesystem::directory_iterator(stage)) {
-        std::filesystem::copy(entry.path(), installDir / entry.path().filename(),
-                              std::filesystem::copy_options::recursive | std::filesystem::copy_options::overwrite_existing);
+    try {
+        for (const auto& entry : std::filesystem::directory_iterator(stage)) {
+            std::filesystem::copy(entry.path(), installDir / entry.path().filename(),
+                                  std::filesystem::copy_options::recursive | std::filesystem::copy_options::overwrite_existing);
+        }
+    } catch (const std::filesystem::filesystem_error&) {
+        throw std::runtime_error(
+            "Snake could not replace one or more installed files. Close Snake IDE, SNK, and any older setup "
+            "windows, then run the installer again.");
     }
     std::error_code ec;
-    std::filesystem::copy_file(modulePath(), installDir / "SnakeSetup.exe", std::filesystem::copy_options::overwrite_existing, ec);
+    const auto installedSetup = installDir / "SnakeSetup.exe";
+    if (!std::filesystem::equivalent(modulePath(), installedSetup, ec)) {
+        ec.clear();
+        std::filesystem::copy_file(modulePath(), installedSetup, std::filesystem::copy_options::overwrite_existing, ec);
+    }
 }
 
 void setUserEnvironmentPath(const std::filesystem::path& installDir, bool add) {
@@ -355,8 +365,10 @@ void installVsCodeExtension(const std::filesystem::path& installDir) {
         }
     }
     if (vsix.empty() || !std::filesystem::exists(vsix)) return;
-    runProcess(L"cmd.exe /c code --uninstall-extension snake.snake-language");
-    std::wstring command = std::wstring(L"cmd.exe /c code --install-extension ") + quoteWide(vsix) + L" --force";
+    const auto code = findCodeCommand();
+    const std::wstring prefix = std::wstring(L"cmd.exe /d /s /c \"\"") + code.wstring() + L"\" ";
+    runProcess(prefix + L"--uninstall-extension snake.snake-language\"", false);
+    std::wstring command = prefix + L"--install-extension " + quoteWide(vsix) + L" --force\"";
     runProcess(command);
 }
 
@@ -374,7 +386,8 @@ void removeBundledVsixFiles(const std::filesystem::path& installDir) {
 
 void installNow() {
     setStatus(L"Extracting bundled Snake files...");
-    auto temp = std::filesystem::temp_directory_path() / "SnakeSetup";
+    auto temp = std::filesystem::temp_directory_path() /
+                (std::wstring(L"SnakeSetup-") + std::to_wstring(GetCurrentProcessId()));
     std::filesystem::remove_all(temp);
     std::filesystem::create_directories(temp);
     auto zip = temp / "payload.zip";
@@ -444,7 +457,7 @@ void collectOptions() {
     g_options.installDocs = checked(IDC_DOCS);
 }
 
-LRESULT CALLBACK windowProc(HWND hwnd, UINT message, WPARAM wparam, LPARAM) {
+LRESULT CALLBACK windowProc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam) {
     switch (message) {
     case WM_CREATE:
         g_window = hwnd;
@@ -508,7 +521,7 @@ LRESULT CALLBACK windowProc(HWND hwnd, UINT message, WPARAM wparam, LPARAM) {
         PostQuitMessage(0);
         return 0;
     default:
-        return DefWindowProcW(hwnd, message, wparam, 0);
+        return DefWindowProcW(hwnd, message, wparam, lparam);
     }
 }
 
@@ -549,11 +562,20 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
     wc.hCursor = LoadCursor(nullptr, IDC_ARROW);
     wc.hIcon = LoadIcon(instance, MAKEINTRESOURCE(101));
     wc.hbrBackground = reinterpret_cast<HBRUSH>(COLOR_WINDOW + 1);
-    RegisterClassW(&wc);
+    if (!RegisterClassW(&wc) && GetLastError() != ERROR_CLASS_ALREADY_EXISTS) {
+        MessageBoxW(nullptr, L"Snake Setup could not register its window class.", L"Snake Setup Failed", MB_OK | MB_ICONERROR);
+        return 1;
+    }
 
     HWND hwnd = CreateWindowExW(0, L"SnakeSetupWindow", L"Snake Setup Wizard", WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX,
                                 CW_USEDEFAULT, CW_USEDEFAULT, 690, 430, nullptr, nullptr, instance, nullptr);
-    ShowWindow(hwnd, show);
+    if (!hwnd) {
+        const std::wstring message = L"Snake Setup could not create its window. Windows error " +
+                                     std::to_wstring(GetLastError()) + L".";
+        MessageBoxW(nullptr, message.c_str(), L"Snake Setup Failed", MB_OK | MB_ICONERROR);
+        return 1;
+    }
+    ShowWindow(hwnd, show == SW_HIDE ? SW_SHOWNORMAL : show);
     UpdateWindow(hwnd);
 
     MSG msg{};

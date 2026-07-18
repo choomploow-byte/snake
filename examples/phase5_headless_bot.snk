@@ -1,0 +1,14 @@
+fn heartbeat() -> void then:
+    console.print(str("background: ready"))
+    task.wait(float(0.01))
+    console.print(str("background: complete"))
+
+name = args.get(int(0), fallback = str("Snake bot"))
+configuration = json.parse(str("{\"mode\":\"headless\",\"retries\":3}"))
+
+console.print(name ++ " running in " ++ configuration.get(str("mode")) ++ " mode")
+
+work = task.start(heartbeat)
+task.run()
+
+console.print("task complete: " ++ task.is_done(work))

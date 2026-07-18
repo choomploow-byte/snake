@@ -1,0 +1,18 @@
+fn make_pair(left: int, right: str) -> tuple then:
+    return tuple(left, right)
+
+fn test_dictionary_order_and_updates() -> void then:
+    values = dict()
+    values.set(str("first"), int(1))
+    values.set(str("second"), int(2))
+    values.set(str("first"), int(3))
+    assert(str(values.keys()) == str("[first, second]"))
+    assert(str(values.values()) == str("[3, 2]"))
+    assert(values.contains(str("second")))
+    assert(values.remove(str("second")))
+    assert(not values.contains(str("second")))
+
+fn test_tuple_destructuring() -> void then:
+    number, text = make_pair(int(7), str("seven"))
+    assert(number == int(7))
+    assert(text == str("seven"))

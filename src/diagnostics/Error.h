@@ -12,7 +12,12 @@ enum class ErrorKind {
     Syntax,
     Type,
     Runtime,
+    Io,
+    Network,
+    Json,
+    ExplicitFailure,
     Name,
+    Assertion,
     Internal
 };
 
@@ -29,6 +34,8 @@ private:
 };
 
 std::string errorKindTitle(ErrorKind kind);
+std::string errorKindCategory(ErrorKind kind);
+bool isCatchableError(ErrorKind kind);
 std::string formatSnakeError(const SnakeError& error, const std::string& source);
 std::vector<std::string> splitLines(const std::string& text);
 bool isValidUtf8(const std::string& text);

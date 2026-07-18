@@ -86,6 +86,9 @@ StmtPtr Parser::declaration() {
     if (check(TokenKind::KeywordFn)) {
         return functionDeclaration();
     }
+    if (check(TokenKind::KeywordEnum)) {
+        return enumDeclaration();
+    }
     return statement();
 }
 
@@ -95,6 +98,12 @@ StmtPtr Parser::statement() {
     }
     if (check(TokenKind::KeywordWhile)) {
         return whileStatement();
+    }
+    if (check(TokenKind::KeywordFor)) {
+        return forStatement();
+    }
+    if (check(TokenKind::KeywordTry)) {
+        return tryCatchStatement();
     }
     if (match(TokenKind::KeywordBreak)) {
         auto stmt = std::make_unique<BreakStmt>(previous().location);
@@ -110,19 +119,77 @@ StmtPtr Parser::statement() {
         return returnStatement();
     }
 
-    if (check(TokenKind::Identifier) && checkNext(TokenKind::Equal)) {
-        const Token name = advance();
-        advance();
+    if (match(TokenKind::KeywordConst)) {
+        const Token constant = previous();
+        const Token name = consume(TokenKind::Identifier, "Expected a name after 'const'.");
+        consume(TokenKind::Equal, "Expected '=' after a constant name.");
         auto value = expression();
-        auto stmt = std::make_unique<AssignStmt>(name.location, name.lexeme, std::move(value));
+        auto target = std::make_unique<NameExpr>(name.location, name.lexeme);
+        auto stmt = std::make_unique<AssignStmt>(mergeLocations(constant.location, value->location),
+                                                 std::move(target), AssignmentOp::Assign, std::move(value), true);
         consumeStatementEnd();
         return stmt;
     }
 
     auto expr = expression();
+    if (match(TokenKind::Comma)) {
+        const auto* first = dynamic_cast<const NameExpr*>(expr.get());
+        if (!first) {
+            throw SnakeError(ErrorKind::Syntax, expr->location,
+                             "A destructuring target must be a variable name.");
+        }
+        std::vector<DestructureTarget> targets{{first->name, first->location}};
+        do {
+            const Token name = consume(TokenKind::Identifier,
+                                       "Expected a variable name in destructuring assignment.");
+            targets.push_back(DestructureTarget{name.lexeme, name.location});
+        } while (match(TokenKind::Comma));
+        consume(TokenKind::Equal, "Expected '=' after destructuring targets.");
+        auto value = expression();
+        auto stmt = std::make_unique<DestructureStmt>(
+            mergeLocations(expr->location, value->location), std::move(targets), std::move(value));
+        consumeStatementEnd();
+        return stmt;
+    }
+    if (isAssignmentOperator(peek().kind)) {
+        const Token op = advance();
+        if (!isAssignable(*expr)) {
+            throw SnakeError(ErrorKind::Syntax, expr->location,
+                             "The left side of an assignment must be a variable or writable object property.");
+        }
+        auto value = expression();
+        auto stmt = std::make_unique<AssignStmt>(mergeLocations(expr->location, value->location), std::move(expr),
+                                                 assignmentOpFromToken(op.kind, op.location), std::move(value));
+        consumeStatementEnd();
+        return stmt;
+    }
     auto stmt = std::make_unique<ExprStmt>(expr->location, std::move(expr));
     consumeStatementEnd();
     return stmt;
+}
+
+StmtPtr Parser::enumDeclaration() {
+    const Token enumToken = consume(TokenKind::KeywordEnum, "Expected 'enum'.");
+    const Token name = consume(TokenKind::Identifier, "Expected an enum name after 'enum'.");
+    consumeThenColon();
+    consume(TokenKind::Newline, "Expected a new line before enum members.");
+    consume(TokenKind::Indent, "Expected indented enum members. Use four spaces.");
+
+    std::vector<std::string> members;
+    std::vector<SourceLocation> locations;
+    skipNewlines();
+    while (!check(TokenKind::Dedent) && !check(TokenKind::EndOfFile)) {
+        const Token member = consume(TokenKind::Identifier, "Expected an enum member name.");
+        members.push_back(member.lexeme);
+        locations.push_back(member.location);
+        consumeStatementEnd();
+        skipNewlines();
+    }
+    consume(TokenKind::Dedent, "Expected the enum block to end with a matching dedent.");
+    if (members.empty()) {
+        throw SnakeError(ErrorKind::Syntax, name.location, "Enum '" + name.lexeme + "' must declare at least one member.");
+    }
+    return std::make_unique<EnumStmt>(enumToken.location, name.lexeme, std::move(members), std::move(locations));
 }
 
 StmtPtr Parser::functionDeclaration() {
@@ -176,6 +243,28 @@ StmtPtr Parser::whileStatement() {
     return std::make_unique<WhileStmt>(whileToken.location, std::move(condition), block());
 }
 
+StmtPtr Parser::forStatement() {
+    const Token forToken = consume(TokenKind::KeywordFor, "Expected 'for'.");
+    const Token variable = consume(TokenKind::Identifier, "Expected a loop variable after 'for'.");
+    consume(TokenKind::KeywordIn, "Expected 'in' after the loop variable.");
+    auto iterable = expression();
+    consumeThenColon();
+    return std::make_unique<ForStmt>(forToken.location, variable.lexeme, std::move(iterable), block());
+}
+
+StmtPtr Parser::tryCatchStatement() {
+    const Token tryToken = consume(TokenKind::KeywordTry, "Expected 'try'.");
+    consumeThenColon();
+    Block tryBody = block();
+    const Token catchToken = consume(TokenKind::KeywordCatch, "Expected 'catch' after the try block.");
+    (void)catchToken;
+    const Token errorName = consume(TokenKind::Identifier, "Expected an error name after 'catch'.");
+    consumeThenColon();
+    Block catchBody = block();
+    return std::make_unique<TryCatchStmt>(tryToken.location, std::move(tryBody), errorName.lexeme,
+                                          errorName.location, std::move(catchBody));
+}
+
 StmtPtr Parser::returnStatement() {
     const Token returnToken = consume(TokenKind::KeywordReturn, "Expected 'return'.");
     if (check(TokenKind::Newline) || check(TokenKind::Dedent) || check(TokenKind::EndOfFile)) {
@@ -215,7 +304,8 @@ ExprPtr Parser::orExpr() {
     while (match(TokenKind::KeywordOr)) {
         const Token op = previous();
         auto right = andExpr();
-        expr = std::make_unique<BinaryExpr>(op.location, std::move(expr), BinaryOp::Or, std::move(right));
+        const auto location = mergeLocations(expr->location, right->location);
+        expr = std::make_unique<BinaryExpr>(location, std::move(expr), BinaryOp::Or, std::move(right));
     }
     return expr;
 }
@@ -225,7 +315,8 @@ ExprPtr Parser::andExpr() {
     while (match(TokenKind::KeywordAnd)) {
         const Token op = previous();
         auto right = equality();
-        expr = std::make_unique<BinaryExpr>(op.location, std::move(expr), BinaryOp::And, std::move(right));
+        const auto location = mergeLocations(expr->location, right->location);
+        expr = std::make_unique<BinaryExpr>(location, std::move(expr), BinaryOp::And, std::move(right));
     }
     return expr;
 }
@@ -235,7 +326,8 @@ ExprPtr Parser::equality() {
     while (matchAny({TokenKind::EqualEqual, TokenKind::BangEqual})) {
         const Token op = previous();
         auto right = comparison();
-        expr = std::make_unique<BinaryExpr>(op.location, std::move(expr), binaryOpFromToken(op.kind, op.location), std::move(right));
+        const auto location = mergeLocations(expr->location, right->location);
+        expr = std::make_unique<BinaryExpr>(location, std::move(expr), binaryOpFromToken(op.kind, op.location), std::move(right));
     }
     return expr;
 }
@@ -245,7 +337,8 @@ ExprPtr Parser::comparison() {
     while (matchAny({TokenKind::Less, TokenKind::LessEqual, TokenKind::Greater, TokenKind::GreaterEqual})) {
         const Token op = previous();
         auto right = through();
-        expr = std::make_unique<BinaryExpr>(op.location, std::move(expr), binaryOpFromToken(op.kind, op.location), std::move(right));
+        const auto location = mergeLocations(expr->location, right->location);
+        expr = std::make_unique<BinaryExpr>(location, std::move(expr), binaryOpFromToken(op.kind, op.location), std::move(right));
     }
     return expr;
 }
@@ -255,7 +348,8 @@ ExprPtr Parser::through() {
     while (match(TokenKind::KeywordThrough)) {
         const Token op = previous();
         auto right = concat();
-        expr = std::make_unique<BinaryExpr>(op.location, std::move(expr), BinaryOp::Through, std::move(right));
+        const auto location = mergeLocations(expr->location, right->location);
+        expr = std::make_unique<BinaryExpr>(location, std::move(expr), BinaryOp::Through, std::move(right));
     }
     return expr;
 }
@@ -265,7 +359,8 @@ ExprPtr Parser::concat() {
     while (match(TokenKind::PlusPlus)) {
         const Token op = previous();
         auto right = term();
-        expr = std::make_unique<BinaryExpr>(op.location, std::move(expr), BinaryOp::Concat, std::move(right));
+        const auto location = mergeLocations(expr->location, right->location);
+        expr = std::make_unique<BinaryExpr>(location, std::move(expr), BinaryOp::Concat, std::move(right));
     }
     return expr;
 }
@@ -275,7 +370,8 @@ ExprPtr Parser::term() {
     while (matchAny({TokenKind::Plus, TokenKind::Minus})) {
         const Token op = previous();
         auto right = factor();
-        expr = std::make_unique<BinaryExpr>(op.location, std::move(expr), binaryOpFromToken(op.kind, op.location), std::move(right));
+        const auto location = mergeLocations(expr->location, right->location);
+        expr = std::make_unique<BinaryExpr>(location, std::move(expr), binaryOpFromToken(op.kind, op.location), std::move(right));
     }
     return expr;
 }
@@ -285,7 +381,8 @@ ExprPtr Parser::factor() {
     while (matchAny({TokenKind::Star, TokenKind::Slash, TokenKind::Percent})) {
         const Token op = previous();
         auto right = unary();
-        expr = std::make_unique<BinaryExpr>(op.location, std::move(expr), binaryOpFromToken(op.kind, op.location), std::move(right));
+        const auto location = mergeLocations(expr->location, right->location);
+        expr = std::make_unique<BinaryExpr>(location, std::move(expr), binaryOpFromToken(op.kind, op.location), std::move(right));
     }
     return expr;
 }
@@ -308,17 +405,25 @@ ExprPtr Parser::postfix() {
         if (match(TokenKind::Dot)) {
             const SourceLocation memberPathLocation = expr->location;
             const Token member = consume(TokenKind::Identifier, "Expected a name after '.'.");
-            expr = std::make_unique<MemberExpr>(memberPathLocation, std::move(expr), member.lexeme);
+            expr = std::make_unique<MemberExpr>(mergeLocations(memberPathLocation, member.location), std::move(expr), member.lexeme);
         } else if (match(TokenKind::LeftParen)) {
             const SourceLocation callLocation = expr->location;
             std::vector<ExprPtr> args;
             if (!check(TokenKind::RightParen)) {
                 do {
-                    args.push_back(expression());
+                    if (check(TokenKind::Identifier) && checkNext(TokenKind::Equal)) {
+                        const Token name = advance();
+                        advance();
+                        auto value = expression();
+                        args.push_back(std::make_unique<NamedArgumentExpr>(
+                            mergeLocations(name.location, value->location), name.lexeme, std::move(value)));
+                    } else {
+                        args.push_back(expression());
+                    }
                 } while (match(TokenKind::Comma));
             }
             consume(TokenKind::RightParen, "Expected ')' after call arguments.");
-            expr = std::make_unique<CallExpr>(callLocation, std::move(expr), std::move(args));
+            expr = std::make_unique<CallExpr>(mergeLocations(callLocation, previous().location), std::move(expr), std::move(args));
         } else {
             break;
         }
@@ -407,6 +512,28 @@ BinaryOp Parser::binaryOpFromToken(TokenKind kind, const SourceLocation& locatio
     default:
         throw SnakeError(ErrorKind::Internal, location, "Parser requested an unknown binary operator.");
     }
+}
+
+AssignmentOp Parser::assignmentOpFromToken(TokenKind kind, const SourceLocation& location) const {
+    switch (kind) {
+    case TokenKind::Equal: return AssignmentOp::Assign;
+    case TokenKind::PlusEqual: return AssignmentOp::Add;
+    case TokenKind::MinusEqual: return AssignmentOp::Subtract;
+    case TokenKind::StarEqual: return AssignmentOp::Multiply;
+    case TokenKind::SlashEqual: return AssignmentOp::Divide;
+    case TokenKind::PercentEqual: return AssignmentOp::Modulo;
+    default:
+        throw SnakeError(ErrorKind::Internal, location, "Parser requested an unknown assignment operator.");
+    }
+}
+
+bool Parser::isAssignmentOperator(TokenKind kind) const {
+    return kind == TokenKind::Equal || kind == TokenKind::PlusEqual || kind == TokenKind::MinusEqual ||
+           kind == TokenKind::StarEqual || kind == TokenKind::SlashEqual || kind == TokenKind::PercentEqual;
+}
+
+bool Parser::isAssignable(const Expr& expr) const {
+    return dynamic_cast<const NameExpr*>(&expr) != nullptr || dynamic_cast<const MemberExpr*>(&expr) != nullptr;
 }
 
 std::string pathFromExpr(const Expr& expr) {

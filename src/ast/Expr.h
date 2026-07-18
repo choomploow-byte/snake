@@ -80,6 +80,13 @@ struct CallExpr final : Expr {
     std::vector<ExprPtr> args;
 };
 
+struct NamedArgumentExpr final : Expr {
+    NamedArgumentExpr(SourceLocation loc, std::string argumentName, ExprPtr argumentValue)
+        : Expr(std::move(loc)), name(std::move(argumentName)), value(std::move(argumentValue)) {}
+    std::string name;
+    ExprPtr value;
+};
+
 struct ListExpr final : Expr {
     ListExpr(SourceLocation loc, std::vector<ExprPtr> items) : Expr(std::move(loc)), elements(std::move(items)) {}
     std::vector<ExprPtr> elements;

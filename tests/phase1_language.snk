@@ -1,0 +1,37 @@
+fn expected_failure() -> void then:
+    value = int(1) / int(0)
+
+fn test_compound_assignment() -> void then:
+    value = int(10)
+    value += int(5)
+    value -= int(2)
+    value *= int(3)
+    value %= int(20)
+    assert(value == int(19))
+
+fn test_string_joining() -> void then:
+    score = int(25)
+    assert("Score: " ++ score == str("Score: 25"))
+
+fn test_objects() -> void then:
+    player = object()
+    player.name = str("Nova")
+    player.hp = int(100)
+    player.hp -= int(25)
+    assert(player.name ++ ":" ++ player.hp == str("Nova:75"))
+
+fn test_list_iteration() -> void then:
+    values = list(int(10), int(20), int(30))
+    total = int()
+    for value in values then:
+        total += value
+    assert(total == int(60))
+
+fn test_inclusive_range() -> void then:
+    total = int()
+    for number in 1 t 4 then:
+        total += number
+    assert(total == int(10))
+
+fn test_assert_raises() -> void then:
+    assert.raises(expected_failure)

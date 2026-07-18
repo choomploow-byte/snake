@@ -1,0 +1,6 @@
+roll = console.input(
+    "Roll a dice from 1 through 6: ",
+    lf(int, 1 t 6)
+)
+
+console.print("You rolled " ++ roll)

@@ -95,22 +95,18 @@ SplitLine splitCodeAndComment(const std::string& line) {
     return SplitLine{line, ""};
 }
 
-bool startsWithWord(const std::string& text, const std::string& word) {
-    if (!text.starts_with(word)) {
-        return false;
+int indentationLevel(const std::string& line) {
+    int width = 0;
+    for (char ch : line) {
+        if (ch == ' ') {
+            ++width;
+        } else if (ch == '\t') {
+            width += 4;
+        } else {
+            break;
+        }
     }
-    return text.size() == word.size() || std::isspace(static_cast<unsigned char>(text[word.size()]));
-}
-
-bool startsElse(const std::string& code) {
-    return startsWithWord(code, "else");
-}
-
-bool opensBlock(const std::string& code) {
-    if (code == "else:") {
-        return true;
-    }
-    return code.ends_with(" then:");
+    return width / 4;
 }
 
 bool isIdentifierPart(char ch) {
@@ -163,7 +159,8 @@ std::vector<std::string> tokensOf(const std::string& code) {
         }
         if (i + 1 < code.size()) {
             const std::string two = code.substr(i, 2);
-            if (two == "==" || two == "!=" || two == "<=" || two == ">=" || two == "++" || two == "->") {
+            if (two == "==" || two == "!=" || two == "<=" || two == ">=" || two == "++" || two == "->" ||
+                two == "+=" || two == "-=" || two == "*=" || two == "/=" || two == "%=") {
                 tokens.push_back(two);
                 i += 2;
                 continue;
@@ -176,7 +173,10 @@ std::vector<std::string> tokensOf(const std::string& code) {
 }
 
 bool isOperator(const std::string& token) {
-    static const std::vector<std::string> ops = {"+", "-", "*", "/", "%", "=", "==", "!=", "<", "<=", ">", ">=", "++", "->", "and", "or", "t"};
+    static const std::vector<std::string> ops = {
+        "+", "-", "*", "/", "%", "=", "+=", "-=", "*=", "/=", "%=", "==", "!=", "<", "<=", ">", ">=",
+        "++", "->", "and", "or", "t"
+    };
     return std::find(ops.begin(), ops.end(), token) != ops.end();
 }
 
@@ -227,10 +227,8 @@ FormatResult formatSource(const std::string& source) {
     std::vector<std::string> out;
     out.reserve(lines.size());
 
-    int indent = 0;
-    constexpr const char* indentUnit = "    ";
-
     for (const auto& rawLine : lines) {
+        const int indent = indentationLevel(rawLine);
         const auto split = splitCodeAndComment(rawLine);
         const std::string code = trim(split.code);
         const std::string comment = trimRight(split.comment);
@@ -244,20 +242,12 @@ FormatResult formatSource(const std::string& source) {
             continue;
         }
 
-        if (startsElse(code)) {
-            indent = std::max(0, indent - 1);
-        }
-
         std::string formattedCode = normalizeCode(code);
         std::string formatted = std::string(static_cast<std::size_t>(std::max(indent, 0)) * 4, ' ') + formattedCode;
         if (!comment.empty()) {
             formatted += "  " + comment;
         }
         out.push_back(std::move(formatted));
-
-        if (opensBlock(formattedCode)) {
-            ++indent;
-        }
     }
 
     while (out.size() > 1 && out.back().empty() && out[out.size() - 2].empty()) {

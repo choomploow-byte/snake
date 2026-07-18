@@ -10,7 +10,7 @@
   <header class="hero">
     <img src="../../assets/branding/snake-documentation.png" alt="Snake logo" class="brand">
     <div>
-      <p class="eyebrow">Snake 0.1.1</p>
+      <p class="eyebrow">Snake 0.1.2</p>
       <h1>Snake Documentation</h1>
       <p class="lead">Offline documentation for the Snake language, interpreter, formatter, editor integrations, and Windows installation.</p>
       <label class="search">
@@ -25,18 +25,24 @@
       <nav id="toc" aria-label="Documentation sections"></nav>
     </aside>
     <article id="content">
+      <section data-title="Version 0.1.2">
+        <h2>Version 0.1.2</h2>
+        <p>Snake 0.1.2 brings the complete Phase 3 through Phase 6 toolchain into one release: native game input/audio/assets, multi-file projects and portable builds, dictionaries and tuples, JSON and networking, cooperative tasks and headless execution, plus native LSP and DAP editor services.</p>
+        <p>The repaired per-user setup wizard installs <code>SNK.exe</code>, Snake IDE, offline documentation, examples, PATH integration, file associations, shortcuts, and the VS Code extension.</p>
+      </section>
+
       <section data-title="Getting Started">
         <h2>Getting Started</h2>
         <p>Snake source files use the <code>.snk</code> extension and run with the native <code>SNK.exe</code> interpreter.</p>
         <pre><code>SNK run hello.snk
 SNK check hello.snk
+SNK test tests.snk
 SNK format hello.snk</code></pre>
       </section>
 
       <section data-title="Installing Snake">
         <h2>Installing Snake</h2>
-        <p>The current developer install script copies <code>SNK.exe</code>, adds Snake to the user PATH, and associates <code>.snk</code> files.</p>
-        <pre><code>powershell -ExecutionPolicy Bypass -File installer\install.ps1 -ExePath build\Release\SNK.exe</code></pre>
+        <p>The setup wizard installs the interpreter, Snake IDE, offline documentation, examples, PATH command, file association, and VS Code extension.</p>
       </section>
 
       <section data-title="Running Files">
@@ -49,7 +55,7 @@ SNK format hello.snk</code></pre>
         <pre><code>console.print("hello")
 
 score = int(10)
-score = score + 1
+score += int(1)
 
 if score >= 10 then:
     console.print("high")
@@ -57,17 +63,32 @@ else:
     console.print("low")
 
 while score > 0 then:
-    score = score - 1</code></pre>
+    score -= int(1)</code></pre>
       </section>
 
       <section data-title="Variables And Types">
         <h2>Variables And Types</h2>
-        <p>Variables keep the type they receive on first assignment. Use explicit constructors for direct declarations: <code>bool()</code>, <code>str()</code>, <code>int()</code>, <code>float()</code>, <code>list()</code>, and <code>object()</code>.</p>
+        <p>Variables keep the type they receive on first assignment. Use explicit constructors for direct declarations: <code>bool()</code>, <code>str()</code>, <code>int()</code>, <code>float()</code>, <code>list()</code>, <code>dict()</code>, <code>tuple()</code>, and <code>object()</code>.</p>
       </section>
 
       <section data-title="Operators">
         <h2>Operators</h2>
-        <p>Snake supports <code>+</code>, <code>-</code>, <code>*</code>, <code>/</code>, <code>%</code>, comparisons, <code>and</code>, <code>or</code>, <code>not</code>, assignment, <code>++</code> inside <code>combine()</code>, and inclusive <code>t</code> ranges.</p>
+        <p>Snake supports arithmetic, comparisons, logical operators, <code>+=</code>/<code>-=</code>/<code>*=</code>/<code>/=</code>/<code>%=</code>, general <code>++</code> string joining, and inclusive <code>t</code> ranges.</p>
+      </section>
+
+      <section data-title="Objects Loops Enums Constants">
+        <h2>Objects, Loops, Enums, And Constants</h2>
+        <pre><code>enum Direction then:
+    Left
+    Right
+
+const START = Direction.Right
+player = object()
+player.name = str("Nova")
+scores = list(int(10), int(20), int(30))
+for score in scores then:
+    console.print(player.name ++ ": " ++ score)</code></pre>
+        <p>Object properties acquire a fixed type on first assignment. Loop variables are lexical. Cyclic object graphs are rejected.</p>
       </section>
 
       <section data-title="Functions">
@@ -81,7 +102,37 @@ while score > 0 then:
         <h2>Console, <code>lf(...)</code>, And <code>combine(...)</code></h2>
         <pre><code>name = console.input("Whats your name", lf(str))
 age = console.input("Whats your age", lf(int))
-console.print(combine("Hello " ++ name ++ ", age " ++ age))</code></pre>
+console.print("Hello " ++ name ++ ", age " ++ age)</code></pre>
+      </section>
+
+      <section data-title="Validated Input">
+        <h2>Validated Input</h2>
+        <pre><code>fn valid_level(level: int) -> bool then:
+    return level != int(13)
+
+level = console.input(
+    "Level: ",
+    lf(int, 1 t 100, valid_level, fallback = int(1))
+)</code></pre>
+        <p>Snake converts input, checks the inclusive range, calls the validator, and returns the value. Invalid input retries unless the lazy, same-typed fallback is present.</p>
+      </section>
+
+      <section data-title="Error Handling">
+        <h2>Error Handling</h2>
+        <pre><code>try then:
+    file.read(str("save.txt"))
+catch err then:
+    console.print(err.category ++ ": " ++ err.message)</code></pre>
+        <p>File I/O and <code>fail(...)</code> errors are catchable. Static and programming errors still halt with a full diagnostic.</p>
+      </section>
+
+      <section data-title="Testing">
+        <h2>Native Testing</h2>
+        <pre><code>fn test_add() -> void then:
+    assert(int(2) + int(3) == int(5))
+
+SNK test tests.snk</code></pre>
+        <p>Test functions begin with <code>test_</code>. Failures include source diagnostics and produce a non-zero exit code.</p>
       </section>
 
       <section data-title="Random Files Time Input Audio">
@@ -114,7 +165,35 @@ render2d.present()</code></pre>
 name=My Game
 entry=main.snk
 assets=assets
-snake_version=0.1.1</code></pre>
+snake_version=0.1.2</code></pre>
+      </section>
+
+      <section data-title="Dictionaries Tuples JSON">
+        <h2>Dictionaries, Tuples, And JSON</h2>
+        <p>Dictionaries preserve insertion order and use string keys. Tuples are immutable multi-value return groups that support atomic destructuring.</p>
+        <pre><code>settings = dict()
+settings.set(str("mode"), str("fast"))
+
+fn bounds() -&gt; tuple then:
+    return tuple(int(1), int(10))
+
+low, high = bounds()
+encoded = json.stringify(settings, true)</code></pre>
+        <p><code>json.parse</code> maps objects to dictionaries and arrays to lists. Malformed JSON and cyclic stringify inputs produce catchable errors.</p>
+      </section>
+
+      <section data-title="Tasks Networking Headless">
+        <h2>Tasks, Networking, And Headless Programs</h2>
+        <p>Cooperative tasks run on the interpreter thread. Asynchronous HTTP work uses a bounded native worker pool, while Snake tasks suspend with <code>task.await_http</code>.</p>
+        <pre><code>fn download() -&gt; void then:
+    request = net.http.start_get(str("https://example.com"), dict(), int(10000))
+    task.await_http(request)
+    response = net.http.result(request)
+    console.print(response.status)
+
+handle = task.start(download)
+task.run()</code></pre>
+        <p>Use <code>SNK run bot.snk --headless -- arguments</code> for bots and command-line tools. Scripts can read values through <code>args</code> and read-only process environment access through <code>env</code>.</p>
       </section>
 
       <section data-title="Formatting">
@@ -124,17 +203,38 @@ snake_version=0.1.1</code></pre>
 SNK format filename.snk --check</code></pre>
       </section>
 
+      <section data-title="Game Engine Phase 3">
+        <h2>Game Engine Foundations</h2>
+        <p>Snake provides frame-snapshot keyboard, mouse, and XInput controller state; clamped monotonic delta time; decoded PNG/BMP sprites; cached TTF text; dynamic OBJ meshes; WAV sound effects; streamed MP3 music; and pure 2D collision helpers.</p>
+        <pre><code>texture = render2d.load_texture("assets/hero.png")
+font = render2d.load_font("C:/Windows/Fonts/segoeui.ttf", int(24))
+
+while render2d.isOpen() then:
+    x += speed * time.dt()
+    render2d.draw_sprite(texture, x, y)
+    render2d.draw_text(font, "Score: " ++ score, float(10.0), float(10.0), "white")
+    render2d.present()</code></pre>
+        <p>Asset paths resolve relative to the source file. Loaded textures, fonts, meshes, and sounds are cached and released with their engine subsystem.</p>
+      </section>
+
       <section data-title="Debugging">
         <h2>Debugging</h2>
-        <p>The debugger and Debug Adapter Protocol server are planned for the next phase. This documentation page is already part of the offline docs so installed documentation has a stable location.</p>
+        <p>The official VS Code extension runs Snake's native Debug Adapter Protocol server. It supports source breakpoints, pause/continue, step into/over/out, call stacks, locals, globals, expandable objects and collections, runtime errors, and clean termination.</p>
+        <pre><code>SNK debug-adapter
+SNK language-server</code></pre>
+        <p>These are stdio protocol processes managed by editor integrations. Press F5 in VS Code with a Snake file open, or point a Snake launch configuration at a <code>.snk</code> file or <code>snake.project</code>.</p>
       </section>
 
       <section data-title="CLI Reference">
         <h2>CLI Command Reference</h2>
         <pre><code>SNK run filename.snk
 SNK check filename.snk
+SNK test filename.snk
+SNK build snake.project
 SNK format filename.snk
 SNK format filename.snk --check
+SNK language-server
+SNK debug-adapter
 SNK documentation
 SNK --update check
 SNK --update newest

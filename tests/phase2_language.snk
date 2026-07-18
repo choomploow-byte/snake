@@ -1,0 +1,27 @@
+fn planned_failure() -> void then:
+    fail(str("planned"))
+
+fn test_explicit_failure_is_catchable() -> void then:
+    category = str("")
+    message = str("")
+    try then:
+        fail(str("recoverable"))
+    catch err then:
+        category = err.category
+        message = err.message
+    assert(category == str("explicit_failure"))
+    assert(message == str("recoverable"))
+
+fn test_error_has_source_location() -> void then:
+    line = int()
+    column = int()
+    try then:
+        fail(str("located"))
+    catch err then:
+        line = err.line
+        column = err.column
+    assert(line > int(0))
+    assert(column > int(0))
+
+fn test_assert_raises_explicit_failure() -> void then:
+    assert.raises(planned_failure)

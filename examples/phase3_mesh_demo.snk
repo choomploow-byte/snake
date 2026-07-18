@@ -1,0 +1,17 @@
+render3d.open(int(720), int(540), str("Snake OBJ Mesh Demo"))
+render3d.createScene()
+render3d.createCamera(float(70.0))
+
+mesh = render3d.load_mesh(str("assets/ship.obj"))
+ship = render3d.create_model(mesh)
+render3d.setMaterialColor(ship, int(45), int(210), int(140))
+render3d.setScale(ship, float(2.1), float(2.1), float(2.1))
+render3d.setDirectionalLight(float(- 0.4), float(- 1.0), float(0.6))
+
+angle = float(0.0)
+while render3d.isOpen() and not render3d.closeRequested() then:
+    angle += time.dt()
+    render3d.setRotation(ship, angle * float(0.35), angle, float(0.0))
+    render3d.render()
+
+render3d.close()

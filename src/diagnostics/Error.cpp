@@ -13,10 +13,36 @@ std::string errorKindTitle(ErrorKind kind) {
     case ErrorKind::Syntax: return "Snake Syntax Error";
     case ErrorKind::Type: return "Snake Type Error";
     case ErrorKind::Runtime: return "Snake Runtime Error";
+    case ErrorKind::Io: return "Snake File I/O Error";
+    case ErrorKind::Network: return "Snake Network Error";
+    case ErrorKind::Json: return "Snake JSON Error";
+    case ErrorKind::ExplicitFailure: return "Snake Explicit Failure";
     case ErrorKind::Name: return "Snake Name Error";
+    case ErrorKind::Assertion: return "Snake Assertion Error";
     case ErrorKind::Internal: return "Snake Internal Error";
     }
     return "Snake Error";
+}
+
+std::string errorKindCategory(ErrorKind kind) {
+    switch (kind) {
+    case ErrorKind::Syntax: return "syntax";
+    case ErrorKind::Type: return "type";
+    case ErrorKind::Runtime: return "runtime";
+    case ErrorKind::Io: return "file_io";
+    case ErrorKind::Network: return "network";
+    case ErrorKind::Json: return "json";
+    case ErrorKind::ExplicitFailure: return "explicit_failure";
+    case ErrorKind::Name: return "name";
+    case ErrorKind::Assertion: return "assertion";
+    case ErrorKind::Internal: return "internal";
+    }
+    return "unknown";
+}
+
+bool isCatchableError(ErrorKind kind) {
+    return kind == ErrorKind::Io || kind == ErrorKind::Network || kind == ErrorKind::Json ||
+           kind == ErrorKind::ExplicitFailure;
 }
 
 std::vector<std::string> splitLines(const std::string& text) {
@@ -51,14 +77,26 @@ std::string formatSnakeError(const SnakeError& error, const std::string& source)
 
     const auto lines = splitLines(source);
     if (loc.line > 0 && loc.line <= lines.size()) {
-        const std::string& line = lines[loc.line - 1];
-        out << "    " << line << "\n";
-        out << "    ";
-        const std::size_t caretColumn = loc.column == 0 ? 1 : loc.column;
-        for (std::size_t i = 1; i < caretColumn; ++i) {
-            out << ' ';
+        const std::size_t finalLine = std::min(std::max(loc.endLine, loc.line), lines.size());
+        for (std::size_t lineNumber = loc.line; lineNumber <= finalLine; ++lineNumber) {
+            const std::string& line = lines[lineNumber - 1];
+            out << "    " << line << "\n";
+            out << "    ";
+            const std::size_t start = lineNumber == loc.line ? std::max<std::size_t>(loc.column, 1) : 1;
+            std::size_t end = lineNumber == finalLine ? loc.endColumn : line.size() + 1;
+            end = std::max(end, start + 1);
+            end = std::min(end, line.size() + 1);
+            for (std::size_t i = 1; i < start; ++i) {
+                out << ' ';
+            }
+            const std::size_t underline = std::max<std::size_t>(1, end > start ? end - start : 1);
+            out << '^';
+            for (std::size_t i = 1; i < underline; ++i) {
+                out << '~';
+            }
+            out << "\n";
         }
-        out << "^\n\n";
+        out << "\n";
     }
 
     out << error.what() << "\n";

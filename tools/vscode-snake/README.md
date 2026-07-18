@@ -10,8 +10,10 @@ This extension adds editor support for Snake `.snk` files:
 - Signature help
 - Outline symbols
 - Go to definition for local variables and functions
-- CodeLens buttons to run/check the current file
-- Diagnostics powered by `SNK check`
+- CodeLens actions to run, check, or test the current file
+- Live parser and semantic diagnostics through `SNK language-server`
+- Native breakpoints, stepping, call stacks, scopes, and expandable values
+- Enum-member and assigned object-property completion
 
 The extension looks for `SNK.exe` in:
 
@@ -19,3 +21,7 @@ The extension looks for `SNK.exe` in:
 2. `build/Release/SNK.exe` in the open workspace
 3. `build/Debug/SNK.exe` in the open workspace
 4. `SNK.exe` from PATH
+
+Use **Snake: Debug Current File** or press F5 with a Snake file open. A
+`launch.json` configuration may point `program` at either a `.snk` file or a
+`snake.project` manifest. The extension launches `SNK debug-adapter` itself.

@@ -1,0 +1,10 @@
+status = str("")
+message = str("")
+
+try then:
+    file.read(str("missing-save.txt"))
+catch err then:
+    status = err.category
+    message = err.message
+
+console.print("Handled " ++ status ++ ": " ++ message)

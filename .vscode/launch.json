@@ -1,0 +1,23 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "type": "snake",
+      "request": "launch",
+      "name": "Debug Current Snake File",
+      "program": "${file}",
+      "args": [],
+      "headless": false,
+      "stopOnEntry": true
+    },
+    {
+      "type": "snake",
+      "request": "launch",
+      "name": "Debug Example Project",
+      "program": "${workspaceFolder}\\examples\\project\\snake.project",
+      "args": [],
+      "headless": false,
+      "stopOnEntry": true
+    }
+  ]
+}

@@ -23,10 +23,35 @@ struct ExprStmt final : Stmt {
     ExprPtr expr;
 };
 
+enum class AssignmentOp {
+    Assign,
+    Add,
+    Subtract,
+    Multiply,
+    Divide,
+    Modulo
+};
+
 struct AssignStmt final : Stmt {
-    AssignStmt(SourceLocation loc, std::string targetName, ExprPtr valueExpr)
-        : Stmt(std::move(loc)), name(std::move(targetName)), value(std::move(valueExpr)) {}
+    AssignStmt(SourceLocation loc, ExprPtr targetExpr, AssignmentOp operation, ExprPtr valueExpr,
+               bool constantBinding = false)
+        : Stmt(std::move(loc)), target(std::move(targetExpr)), op(operation), value(std::move(valueExpr)),
+          isConstant(constantBinding) {}
+    ExprPtr target;
+    AssignmentOp op = AssignmentOp::Assign;
+    ExprPtr value;
+    bool isConstant = false;
+};
+
+struct DestructureTarget {
     std::string name;
+    SourceLocation location;
+};
+
+struct DestructureStmt final : Stmt {
+    DestructureStmt(SourceLocation loc, std::vector<DestructureTarget> targetNames, ExprPtr valueExpr)
+        : Stmt(std::move(loc)), targets(std::move(targetNames)), value(std::move(valueExpr)) {}
+    std::vector<DestructureTarget> targets;
     ExprPtr value;
 };
 
@@ -53,6 +78,26 @@ struct WhileStmt final : Stmt {
     Block body;
 };
 
+struct ForStmt final : Stmt {
+    ForStmt(SourceLocation loc, std::string variableName, ExprPtr iterableExpr, Block loopBody)
+        : Stmt(std::move(loc)), variable(std::move(variableName)), iterable(std::move(iterableExpr)),
+          body(std::move(loopBody)) {}
+    std::string variable;
+    ExprPtr iterable;
+    Block body;
+};
+
+struct TryCatchStmt final : Stmt {
+    TryCatchStmt(SourceLocation loc, Block protectedBody, std::string errorName, SourceLocation errorLoc,
+                 Block handlerBody)
+        : Stmt(std::move(loc)), tryBody(std::move(protectedBody)), catchName(std::move(errorName)),
+          catchLocation(std::move(errorLoc)), catchBody(std::move(handlerBody)) {}
+    Block tryBody;
+    std::string catchName;
+    SourceLocation catchLocation;
+    Block catchBody;
+};
+
 struct BreakStmt final : Stmt {
     explicit BreakStmt(SourceLocation loc) : Stmt(std::move(loc)) {}
 };
@@ -76,6 +121,16 @@ struct FunctionStmt final : Stmt {
     std::vector<FunctionParam> params;
     std::string returnType;
     Block body;
+};
+
+struct EnumStmt final : Stmt {
+    EnumStmt(SourceLocation loc, std::string enumName, std::vector<std::string> enumMembers,
+             std::vector<SourceLocation> memberLocations)
+        : Stmt(std::move(loc)), name(std::move(enumName)), members(std::move(enumMembers)),
+          locations(std::move(memberLocations)) {}
+    std::string name;
+    std::vector<std::string> members;
+    std::vector<SourceLocation> locations;
 };
 
 struct ReturnStmt final : Stmt {

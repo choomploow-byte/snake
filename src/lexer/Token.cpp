@@ -27,6 +27,11 @@ std::string tokenKindName(TokenKind kind) {
     case TokenKind::Star: return "'*'";
     case TokenKind::Slash: return "'/'";
     case TokenKind::Percent: return "'%'";
+    case TokenKind::PlusEqual: return "'+='";
+    case TokenKind::MinusEqual: return "'-='";
+    case TokenKind::StarEqual: return "'*='";
+    case TokenKind::SlashEqual: return "'/='";
+    case TokenKind::PercentEqual: return "'%='";
     case TokenKind::Equal: return "'='";
     case TokenKind::EqualEqual: return "'=='";
     case TokenKind::BangEqual: return "'!='";
@@ -39,12 +44,18 @@ std::string tokenKindName(TokenKind kind) {
     case TokenKind::KeywordThen: return "'then'";
     case TokenKind::KeywordElse: return "'else'";
     case TokenKind::KeywordWhile: return "'while'";
+    case TokenKind::KeywordFor: return "'for'";
+    case TokenKind::KeywordIn: return "'in'";
     case TokenKind::KeywordBreak: return "'break'";
     case TokenKind::KeywordContinue: return "'continue'";
     case TokenKind::KeywordAnd: return "'and'";
     case TokenKind::KeywordOr: return "'or'";
     case TokenKind::KeywordNot: return "'not'";
     case TokenKind::KeywordFn: return "'fn'";
+    case TokenKind::KeywordConst: return "'const'";
+    case TokenKind::KeywordEnum: return "'enum'";
+    case TokenKind::KeywordTry: return "'try'";
+    case TokenKind::KeywordCatch: return "'catch'";
     case TokenKind::KeywordReturn: return "'return'";
     case TokenKind::KeywordTrue: return "'true'";
     case TokenKind::KeywordFalse: return "'false'";
@@ -59,12 +70,18 @@ bool isKeyword(TokenKind kind) {
     case TokenKind::KeywordThen:
     case TokenKind::KeywordElse:
     case TokenKind::KeywordWhile:
+    case TokenKind::KeywordFor:
+    case TokenKind::KeywordIn:
     case TokenKind::KeywordBreak:
     case TokenKind::KeywordContinue:
     case TokenKind::KeywordAnd:
     case TokenKind::KeywordOr:
     case TokenKind::KeywordNot:
     case TokenKind::KeywordFn:
+    case TokenKind::KeywordConst:
+    case TokenKind::KeywordEnum:
+    case TokenKind::KeywordTry:
+    case TokenKind::KeywordCatch:
     case TokenKind::KeywordReturn:
     case TokenKind::KeywordTrue:
     case TokenKind::KeywordFalse:

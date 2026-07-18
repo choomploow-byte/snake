@@ -1,0 +1,50 @@
+render2d.open(int(800), int(500), str("Snake Phase 3 Sprite Demo"))
+
+hero = render2d.load_texture(str("assets/snake-sprite-sheet.png"))
+font = render2d.load_font(str("C:/Windows/Fonts/segoeui.ttf"), int(24))
+
+options = object()
+options.width = float(96.0)
+options.height = float(96.0)
+options.rotation = float(0.0)
+options.origin_x = float(48.0)
+options.origin_y = float(48.0)
+options.source_x = float(0.0)
+options.source_y = float(0.0)
+options.source_width = float(64.0)
+options.source_height = float(64.0)
+options.tint_r = int(255)
+options.tint_g = int(255)
+options.tint_b = int(255)
+options.tint_a = int(255)
+
+x = float(400.0)
+y = float(250.0)
+speed = float(220.0)
+animation_time = float(0.0)
+
+while render2d.isOpen() and not render2d.closeRequested() then:
+    delta = time.dt()
+    animation_time += delta
+
+    if input.is_key_down(Key.Left) then:
+        x -= speed * delta
+    if input.is_key_down(Key.Right) then:
+        x += speed * delta
+    if input.is_key_down(Key.Up) then:
+        y -= speed * delta
+    if input.is_key_down(Key.Down) then:
+        y += speed * delta
+    if input.was_key_pressed(Key.Escape) then:
+        render2d.close()
+
+    frame = int(time.millis() / int(180)) % int(2)
+    options.source_x = float(frame * int(64))
+    options.rotation = math.sin(animation_time * float(2.0)) * float(8.0)
+
+    render2d.clear(int(18), int(28), int(36))
+    render2d.draw_sprite(hero, x, y, options)
+    render2d.draw_text(font, str("Arrow keys move. Escape closes."), float(20.0), float(18.0), str("white"))
+    render2d.present()
+
+render2d.close()

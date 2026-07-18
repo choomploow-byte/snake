@@ -1,0 +1,5 @@
+fn project_greeting(name: str) -> str then:
+    return str("Hello from a multi-file Snake project, ") ++ name
+
+fn bounds(low: int, high: int) -> tuple then:
+    return tuple(low, high)

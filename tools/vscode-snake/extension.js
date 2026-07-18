@@ -18,7 +18,15 @@ const namespaces = [
   "input",
   "audio",
   "render2d",
-  "render3d"
+  "render3d",
+  "json",
+  "net",
+  "task",
+  "args",
+  "env",
+  "Key",
+  "MouseButton",
+  "GamepadButton"
 ];
 
 const keywords = [
@@ -26,9 +34,15 @@ const keywords = [
   "then",
   "else",
   "while",
+  "for",
+  "in",
   "break",
   "continue",
   "fn",
+  "const",
+  "enum",
+  "try",
+  "catch",
   "return",
   "and",
   "or",
@@ -38,9 +52,56 @@ const keywords = [
   "false"
 ];
 
-const types = ["bool", "int", "float", "str", "list", "object", "void"];
+const types = ["bool", "int", "float", "str", "list", "dict", "tuple", "object", "error", "void"];
 
 const functions = {
+  "assert": sig("assert(condition)", "void", ["condition"], "Fails with a source diagnostic when condition is false.", "assert(${1:condition})"),
+  "assert.raises": sig("assert.raises(function)", "void", ["function"], "Passes when a zero-argument Snake function raises an error.", "raises(${1:function_name})"),
+  "str.len": sig("str.len(value)", "int", ["value"], "Returns the number of Unicode characters in a string.", "len(${1:value})"),
+  "str.upper": sig("str.upper(value)", "str", ["value"], "Converts ASCII letters to uppercase.", "upper(${1:value})"),
+  "str.lower": sig("str.lower(value)", "str", ["value"], "Converts ASCII letters to lowercase.", "lower(${1:value})"),
+  "str.trim": sig("str.trim(value)", "str", ["value"], "Removes leading and trailing whitespace.", "trim(${1:value})"),
+  "str.split": sig("str.split(value, delimiter)", "list", ["value", "delimiter"], "Splits a string.", "split(${1:value}, ${2:delimiter})"),
+  "str.contains": sig("str.contains(value, search)", "bool", ["value", "search"], "Tests whether text occurs.", "contains(${1:value}, ${2:search})"),
+  "str.replace": sig("str.replace(value, search, replacement)", "str", ["value", "search", "replacement"], "Replaces all matching text.", "replace(${1:value}, ${2:search}, ${3:replacement})"),
+  "str.slice": sig("str.slice(value, start, end)", "str", ["value", "start", "end"], "Returns a Unicode code-point slice.", "slice(${1:value}, ${2:start}, ${3:end})"),
+  "str.index_of": sig("str.index_of(value, search)", "int", ["value", "search"], "Returns a code-point index or -1.", "index_of(${1:value}, ${2:search})"),
+  "list.append": sig("list.append(target, value)", "void", ["target", "value"], "Appends to a shared list.", "append(${1:target}, ${2:value})"),
+  "list.remove": sig("list.remove(target, value)", "bool", ["target", "value"], "Removes the first equal value.", "remove(${1:target}, ${2:value})"),
+  "list.insert": sig("list.insert(target, index, value)", "void", ["target", "index", "value"], "Inserts a value at an index.", "insert(${1:target}, ${2:index}, ${3:value})"),
+  "list.length": sig("list.length(value)", "int", ["value"], "Returns list length.", "length(${1:value})"),
+  "list.contains": sig("list.contains(value, search)", "bool", ["value", "search"], "Tests list membership.", "contains(${1:value}, ${2:search})"),
+  "list.sort": sig("list.sort(target)", "void", ["target"], "Stable in-place numeric or string sort.", "sort(${1:target})"),
+  "list.reverse": sig("list.reverse(target)", "void", ["target"], "Reverses a list in place.", "reverse(${1:target})"),
+  "list.slice": sig("list.slice(value, start, end)", "list", ["value", "start", "end"], "Returns a copied list slice.", "slice(${1:value}, ${2:start}, ${3:end})"),
+  "fail": sig("fail(message)", "void", ["message"], "Raises a catchable explicit_failure error.", "fail(${1:\"message\"})"),
+  "json.parse": sig("json.parse(text)", "value", ["text"], "Parses bounded UTF-8 JSON into Snake values.", "parse(${1:text})"),
+  "json.stringify": sig("json.stringify(value, pretty=false)", "str", ["value", "pretty"], "Serializes a JSON-compatible Snake value.", "stringify(${1:value})"),
+  "net.http.get": sig("net.http.get(url, headers, timeout_ms)", "object", ["url", "headers", "timeout_ms"], "Performs a native HTTP GET.", "get(${1:url}, dict(), int(10000))"),
+  "net.http.post": sig("net.http.post(url, body, headers, timeout_ms)", "object", ["url", "body", "headers", "timeout_ms"], "Performs a native HTTP POST.", "post(${1:url}, ${2:body}, dict(), int(10000))"),
+  "net.http.start_get": sig("net.http.start_get(url, headers, timeout_ms)", "int", ["url", "headers", "timeout_ms"], "Starts bounded asynchronous HTTP GET work.", "start_get(${1:url}, dict(), int(10000))"),
+  "net.http.start_post": sig("net.http.start_post(url, body, headers, timeout_ms)", "int", ["url", "body", "headers", "timeout_ms"], "Starts bounded asynchronous HTTP POST work.", "start_post(${1:url}, ${2:body}, dict(), int(10000))"),
+  "net.http.is_done": sig("net.http.is_done(handle)", "bool", ["handle"], "Tests asynchronous HTTP completion.", "is_done(${1:handle})"),
+  "net.http.result": sig("net.http.result(handle)", "object", ["handle"], "Consumes a completed HTTP result.", "result(${1:handle})"),
+  "net.http.cancel": sig("net.http.cancel(handle)", "void", ["handle"], "Cancels delivery of an asynchronous HTTP result.", "cancel(${1:handle})"),
+  "net.websocket.connect": sig("net.websocket.connect(url, timeout_ms)", "int", ["url", "timeout_ms"], "Connects a native ws/wss WebSocket.", "connect(${1:url}, int(10000))"),
+  "net.websocket.is_open": sig("net.websocket.is_open(handle)", "bool", ["handle"], "Tests whether a WebSocket is open.", "is_open(${1:handle})"),
+  "net.websocket.send_text": sig("net.websocket.send_text(handle, text)", "void", ["handle", "text"], "Sends one UTF-8 text message.", "send_text(${1:handle}, ${2:text})"),
+  "net.websocket.send_binary": sig("net.websocket.send_binary(handle, bytes)", "void", ["handle", "bytes"], "Sends integer-byte binary data.", "send_binary(${1:handle}, ${2:bytes})"),
+  "net.websocket.receive": sig("net.websocket.receive(handle, payload_limit?)", "object", ["handle", "payload_limit"], "Synchronously receives one bounded WebSocket message.", "receive(${1:handle})"),
+  "net.websocket.close": sig("net.websocket.close(handle)", "void", ["handle"], "Performs a graceful WebSocket close.", "close(${1:handle})"),
+  "task.start": sig("task.start(function)", "int", ["function"], "Starts a cooperative zero-argument void function.", "start(${1:function_name})"),
+  "task.wait": sig("task.wait(seconds)", "void", ["seconds"], "Suspends the current cooperative task.", "wait(${1:float(1.0)})"),
+  "task.yield": sig("task.yield()", "void", [], "Yields to the next ready cooperative task.", "yield()"),
+  "task.await_http": sig("task.await_http(handle)", "void", ["handle"], "Suspends until asynchronous HTTP completes.", "await_http(${1:handle})"),
+  "task.poll": sig("task.poll()", "bool", [], "Runs ready cooperative work without sleeping.", "poll()"),
+  "task.run": sig("task.run()", "void", [], "Drains cooperative work.", "run()"),
+  "task.cancel": sig("task.cancel(handle)", "void", ["handle"], "Cancels future execution of a task.", "cancel(${1:handle})"),
+  "task.is_done": sig("task.is_done(handle)", "bool", ["handle"], "Tests task completion or cancellation.", "is_done(${1:handle})"),
+  "args.get": sig("args.get(index, fallback=...)", "str/value", ["index", "fallback"], "Reads a positional script argument.", "get(${1:int(0)}, fallback=${2:str(\"\")})"),
+  "args.count": sig("args.count()", "int", [], "Returns positional script argument count.", "count()"),
+  "env.get": sig("env.get(name, fallback=...)", "str/value", ["name", "fallback"], "Reads an environment variable without mutation.", "get(${1:str(\"NAME\")}, fallback=${2:str(\"\")})"),
+  "env.has": sig("env.has(name)", "bool", ["name"], "Tests whether an environment variable exists.", "has(${1:str(\"NAME\")})"),
   "console.print": sig("console.print(value)", "void", ["value"], "Prints a value followed by a newline.", "print(${1:value})"),
   "console.warn": sig("console.warn(value)", "void", ["value"], "Prints a warning to stderr.", "warn(${1:value})"),
   "console.error": sig("console.error(value)", "void", ["value"], "Prints an error value to stderr.", "error(${1:value})"),
@@ -56,11 +117,13 @@ const functions = {
   "math.abs": sig("math.abs(value)", "number", ["value"], "Absolute value.", "abs(${1:value})"),
   "math.min": sig("math.min(a, b)", "number", ["a", "b"], "Smaller of two numbers.", "min(${1:a}, ${2:b})"),
   "math.max": sig("math.max(a, b)", "number", ["a", "b"], "Larger of two numbers.", "max(${1:a}, ${2:b})"),
+  "math.clamp": sig("math.clamp(value, minimum, maximum)", "number", ["value", "minimum", "maximum"], "Clamps a number inclusively.", "clamp(${1:value}, ${2:minimum}, ${3:maximum})"),
   "math.round": sig("math.round(value)", "int", ["value"], "Rounds a number.", "round(${1:value})"),
   "math.floor": sig("math.floor(value)", "int", ["value"], "Rounds down.", "floor(${1:value})"),
   "math.ceil": sig("math.ceil(value)", "int", ["value"], "Rounds up.", "ceil(${1:value})"),
   "math.sqrt": sig("math.sqrt(value)", "float", ["value"], "Square root.", "sqrt(${1:value})"),
   "math.power": sig("math.power(a, b)", "float", ["a", "b"], "Raises a to b.", "power(${1:a}, ${2:b})"),
+  "math.pow": sig("math.pow(a, b)", "float", ["a", "b"], "Raises a to b.", "pow(${1:a}, ${2:b})"),
   "math.sin": sig("math.sin(value)", "float", ["value"], "Sine.", "sin(${1:value})"),
   "math.cos": sig("math.cos(value)", "float", ["value"], "Cosine.", "cos(${1:value})"),
   "math.tan": sig("math.tan(value)", "float", ["value"], "Tangent.", "tan(${1:value})"),
@@ -72,14 +135,43 @@ const functions = {
   "time.wait": sig("time.wait(seconds)", "void", ["seconds"], "Waits for a number of seconds.", "wait(${1:float(1.0)})"),
   "time.now": sig("time.now()", "float", [], "Current wall-clock time in seconds.", "now()"),
   "time.millis": sig("time.millis()", "int", [], "Monotonic milliseconds.", "millis()"),
+  "time.dt": sig("time.dt()", "float", [], "Clamped monotonic seconds for the current frame.", "dt()"),
+  "time.set_max_delta": sig("time.set_max_delta(seconds)", "void", ["seconds"], "Changes the frame delta cap.", "set_max_delta(${1:float(0.1)})"),
 
   "system.os": sig("system.os()", "str", [], "Returns the current OS name.", "os()"),
   "audio.beep": sig("audio.beep(frequency, seconds)", "void", ["frequency", "seconds"], "Plays a native Windows beep.", "beep(${1:440}, ${2:float(0.25)})"),
+  "audio.load_sound": sig("audio.load_sound(path)", "int", ["path"], "Decodes and caches a PCM WAV sound.", "load_sound(${1:\"assets/sound.wav\"})"),
+  "audio.load_music": sig("audio.load_music(path)", "int", ["path"], "Opens a streamed MP3 resource.", "load_music(${1:\"assets/music.mp3\"})"),
+  "audio.play": sig("audio.play(sound, loop=false)", "void", ["sound", "loop"], "Plays a decoded sound.", "play(${1:sound})"),
+  "audio.play_music": sig("audio.play_music(music, loop=false)", "void", ["music", "loop"], "Plays streamed music.", "play_music(${1:music}, loop=${2:true})"),
+  "audio.set_volume": sig("audio.set_volume(resource, volume)", "void", ["resource", "volume"], "Sets volume from 0.0 through 1.0.", "set_volume(${1:resource}, ${2:float(0.7)})"),
+  "audio.stop": sig("audio.stop(resource)", "void", ["resource"], "Stops audio playback.", "stop(${1:resource})"),
+  "audio.pause": sig("audio.pause(resource)", "void", ["resource"], "Pauses audio playback.", "pause(${1:resource})"),
+  "audio.resume": sig("audio.resume(resource)", "void", ["resource"], "Resumes audio playback.", "resume(${1:resource})"),
 
   "input.keyDown": sig("input.keyDown(key)", "bool", ["key"], "Returns true while a key is pressed.", "keyDown(${1:\"Left\"})"),
   "input.mouseX": sig("input.mouseX()", "float", [], "Mouse X position.", "mouseX()"),
   "input.mouseY": sig("input.mouseY()", "float", [], "Mouse Y position.", "mouseY()"),
   "input.mouseDown": sig("input.mouseDown(button)", "bool", ["button"], "Mouse button state.", "mouseDown(${1:0})"),
+  "input.is_key_down": sig("input.is_key_down(key)", "bool", ["key"], "True while a key is held.", "is_key_down(Key.${1:Space})"),
+  "input.was_key_pressed": sig("input.was_key_pressed(key)", "bool", ["key"], "True only on the press frame.", "was_key_pressed(Key.${1:Space})"),
+  "input.was_key_released": sig("input.was_key_released(key)", "bool", ["key"], "True only on the release frame.", "was_key_released(Key.${1:Space})"),
+  "input.mouse_x": sig("input.mouse_x()", "float", [], "Mouse X position in client coordinates.", "mouse_x()"),
+  "input.mouse_y": sig("input.mouse_y()", "float", [], "Mouse Y position in client coordinates.", "mouse_y()"),
+  "input.mouse_position": sig("input.mouse_position()", "list", [], "Returns [x, y] in client coordinates.", "mouse_position()"),
+  "input.is_mouse_down": sig("input.is_mouse_down(button)", "bool", ["button"], "True while a mouse button is held.", "is_mouse_down(MouseButton.${1:Left})"),
+  "input.was_mouse_pressed": sig("input.was_mouse_pressed(button)", "bool", ["button"], "True only on the mouse press frame.", "was_mouse_pressed(MouseButton.${1:Left})"),
+  "input.was_mouse_released": sig("input.was_mouse_released(button)", "bool", ["button"], "True only on the mouse release frame.", "was_mouse_released(MouseButton.${1:Left})"),
+  "input.mouse_wheel": sig("input.mouse_wheel()", "float", [], "Returns wheel steps for the current frame.", "mouse_wheel()"),
+  "input.is_gamepad_connected": sig("input.is_gamepad_connected(index)", "bool", ["index"], "Checks an XInput controller slot.", "is_gamepad_connected(${1:int(0)})"),
+  "input.is_button_down": sig("input.is_button_down(index, button)", "bool", ["index", "button"], "True while a controller button is held.", "is_button_down(${1:int(0)}, GamepadButton.${2:A})"),
+  "input.was_button_pressed": sig("input.was_button_pressed(index, button)", "bool", ["index", "button"], "True only on the controller press frame.", "was_button_pressed(${1:int(0)}, GamepadButton.${2:A})"),
+  "input.was_button_released": sig("input.was_button_released(index, button)", "bool", ["index", "button"], "True only on the controller release frame.", "was_button_released(${1:int(0)}, GamepadButton.${2:A})"),
+  "input.left_stick": sig("input.left_stick(index)", "list", ["index"], "Returns the dead-zone-adjusted left stick.", "left_stick(${1:int(0)})"),
+  "input.right_stick": sig("input.right_stick(index)", "list", ["index"], "Returns the dead-zone-adjusted right stick.", "right_stick(${1:int(0)})"),
+  "input.left_trigger": sig("input.left_trigger(index)", "float", ["index"], "Returns the left trigger.", "left_trigger(${1:int(0)})"),
+  "input.right_trigger": sig("input.right_trigger(index)", "float", ["index"], "Returns the right trigger.", "right_trigger(${1:int(0)})"),
+  "input.set_gamepad_deadzone": sig("input.set_gamepad_deadzone(value)", "void", ["value"], "Sets the analog dead zone.", "set_gamepad_deadzone(${1:float(0.18)})"),
 
   "render2d.open": sig("render2d.open(width, height, title)", "bool", ["width", "height", "title"], "Opens a native 2D window.", "open(${1:800}, ${2:600}, ${3:\"Snake 2D\"})"),
   "render2d.title": sig("render2d.title(title)", "void", ["title"], "Sets the 2D window title.", "title(${1:\"Snake 2D\"})"),
@@ -91,6 +183,13 @@ const functions = {
   "render2d.text": sig("render2d.text(x, y, text, r, g, b)", "void", ["x", "y", "text", "r", "g", "b"], "Draws text.", "text(${1:x}, ${2:y}, ${3:\"Text\"}, ${4:240}, ${5:240}, ${6:245})"),
   "render2d.loadImage": sig("render2d.loadImage(path)", "int", ["path"], "Loads a BMP image and returns an id.", "loadImage(${1:\"image.bmp\"})"),
   "render2d.drawImage": sig("render2d.drawImage(image, x, y)", "void", ["image", "x", "y"], "Draws a loaded image.", "drawImage(${1:image}, ${2:x}, ${3:y})"),
+  "render2d.load_texture": sig("render2d.load_texture(path)", "int", ["path"], "Decodes and caches PNG/BMP pixels.", "load_texture(${1:\"assets/hero.png\"})"),
+  "render2d.draw_sprite": sig("render2d.draw_sprite(texture, x, y, options?)", "void", ["texture", "x", "y", "options"], "Draws a transformed, tinted sprite.", "draw_sprite(${1:texture}, ${2:x}, ${3:y})"),
+  "render2d.load_font": sig("render2d.load_font(path, pixel_size)", "int", ["path", "pixel_size"], "Loads and caches a TTF font.", "load_font(${1:\"font.ttf\"}, ${2:int(24)})"),
+  "render2d.draw_text": sig("render2d.draw_text(font, text, x, y, colour)", "void", ["font", "text", "x", "y", "colour"], "Draws anti-aliased TTF text.", "draw_text(${1:font}, ${2:text}, ${3:x}, ${4:y}, ${5:\"white\"})"),
+  "render2d.measure_text": sig("render2d.measure_text(font, text)", "list", ["font", "text"], "Returns [width, height].", "measure_text(${1:font}, ${2:text})"),
+  "render2d.rectangles_overlap": sig("render2d.rectangles_overlap(ax, ay, aw, ah, bx, by, bw, bh)", "bool", ["ax", "ay", "aw", "ah", "bx", "by", "bw", "bh"], "Tests inclusive AABB overlap.", "rectangles_overlap(${1:ax}, ${2:ay}, ${3:aw}, ${4:ah}, ${5:bx}, ${6:by}, ${7:bw}, ${8:bh})"),
+  "render2d.circle_overlap": sig("render2d.circle_overlap(ax, ay, ar, bx, by, br)", "bool", ["ax", "ay", "ar", "bx", "by", "br"], "Tests inclusive circle overlap.", "circle_overlap(${1:ax}, ${2:ay}, ${3:ar}, ${4:bx}, ${5:by}, ${6:br})"),
   "render2d.present": sig("render2d.present()", "void", [], "Presents the 2D frame.", "present()"),
   "render2d.isOpen": sig("render2d.isOpen()", "bool", [], "Returns true while the window exists.", "isOpen()"),
   "render2d.closeRequested": sig("render2d.closeRequested()", "bool", [], "Returns true after the user closes the window.", "closeRequested()"),
@@ -105,6 +204,8 @@ const functions = {
   "render3d.createScene": sig("render3d.createScene()", "bool", [], "Creates a basic 3D scene.", "createScene()"),
   "render3d.createCamera": sig("render3d.createCamera(fov)", "int", ["fov"], "Creates a perspective camera.", "createCamera(${1:float(70.0)})"),
   "render3d.createCube": sig("render3d.createCube(size)", "int", ["size"], "Creates a cube and returns its id.", "createCube(${1:float(1.6)})"),
+  "render3d.load_mesh": sig("render3d.load_mesh(path)", "int", ["path"], "Parses and caches a Wavefront OBJ mesh.", "load_mesh(${1:\"assets/ship.obj\"})"),
+  "render3d.create_model": sig("render3d.create_model(mesh)", "int", ["mesh"], "Creates a renderable model from a mesh.", "create_model(${1:mesh})"),
   "render3d.setPosition": sig("render3d.setPosition(id, x, y, z)", "void", ["id", "x", "y", "z"], "Sets object position.", "setPosition(${1:id}, ${2:float(0.0)}, ${3:float(0.0)}, ${4:float(0.0)})"),
   "render3d.setRotation": sig("render3d.setRotation(id, x, y, z)", "void", ["id", "x", "y", "z"], "Sets object rotation.", "setRotation(${1:id}, ${2:x}, ${3:y}, ${4:z})"),
   "render3d.setScale": sig("render3d.setScale(id, x, y, z)", "void", ["id", "x", "y", "z"], "Sets object scale.", "setScale(${1:id}, ${2:float(1.0)}, ${3:float(1.0)}, ${4:float(1.0)})"),
@@ -125,15 +226,23 @@ const namespaceMembers = buildNamespaceMembers();
 let output;
 let diagnostics;
 let checkTimers = new Map();
+let extensionContext;
+let lspProcess;
+let lspBuffer = Buffer.alloc(0);
+let lspSequence = 1;
+let lspReady = false;
 
 function activate(context) {
+  extensionContext = context;
   output = vscode.window.createOutputChannel("Snake");
   diagnostics = vscode.languages.createDiagnosticCollection("snake");
   context.subscriptions.push(output, diagnostics);
 
   context.subscriptions.push(vscode.commands.registerCommand("snake.runFile", runCurrentFile));
   context.subscriptions.push(vscode.commands.registerCommand("snake.checkFile", () => checkCurrentFile(true)));
+  context.subscriptions.push(vscode.commands.registerCommand("snake.testFile", testCurrentFile));
   context.subscriptions.push(vscode.commands.registerCommand("snake.restartDiagnostics", restartDiagnostics));
+  context.subscriptions.push(vscode.commands.registerCommand("snake.debugFile", debugCurrentFile));
 
   context.subscriptions.push(vscode.languages.registerCompletionItemProvider(selector, completionProvider(), ".", "("));
   context.subscriptions.push(vscode.languages.registerHoverProvider(selector, hoverProvider()));
@@ -143,23 +252,205 @@ function activate(context) {
   context.subscriptions.push(vscode.languages.registerDefinitionProvider(selector, definitionProvider()));
   context.subscriptions.push(vscode.languages.registerCodeLensProvider(selector, codeLensProvider()));
 
-  context.subscriptions.push(vscode.workspace.onDidOpenTextDocument(scheduleDiagnostics));
-  context.subscriptions.push(vscode.workspace.onDidSaveTextDocument(scheduleDiagnostics));
+  context.subscriptions.push(vscode.workspace.onDidOpenTextDocument(document => {
+    sendLspOpen(document);
+    if (!lspReady) scheduleDiagnostics(document);
+  }));
+  context.subscriptions.push(vscode.workspace.onDidSaveTextDocument(document => {
+    if (!lspReady) scheduleDiagnostics(document);
+  }));
   context.subscriptions.push(vscode.workspace.onDidChangeTextDocument(event => {
     if (event.document.languageId !== "snake") return;
-    if (vscode.workspace.getConfiguration("snake").get("diagnostics.runOnChange")) {
+    sendLspChange(event.document);
+    if (!lspReady && vscode.workspace.getConfiguration("snake").get("diagnostics.runOnChange")) {
       scheduleDiagnostics(event.document);
     }
   }));
+  context.subscriptions.push(vscode.workspace.onDidCloseTextDocument(document => sendLspClose(document)));
+
+  context.subscriptions.push(vscode.debug.registerDebugConfigurationProvider("snake", {
+    resolveDebugConfiguration(folder, config) {
+      const editor = vscode.window.activeTextEditor;
+      if (!config.type) config.type = "snake";
+      if (!config.request) config.request = "launch";
+      if (!config.name) config.name = "Debug Snake Program";
+      if (!config.program && editor && editor.document.languageId === "snake") config.program = editor.document.uri.fsPath;
+      config.program = config.program ? config.program.replace("${file}", editor ? editor.document.uri.fsPath : "") : config.program;
+      return config;
+    }
+  }));
+  context.subscriptions.push(vscode.debug.registerDebugAdapterDescriptorFactory("snake", {
+    createDebugAdapterDescriptor(session) {
+      const program = session.configuration.program;
+      const uri = program ? vscode.Uri.file(program) :
+        (vscode.window.activeTextEditor ? vscode.window.activeTextEditor.document.uri : undefined);
+      return new vscode.DebugAdapterExecutable(findSnakeExecutable(uri), ["debug-adapter"]);
+    }
+  }));
+
+  startLanguageServer();
 
   for (const document of vscode.workspace.textDocuments) {
-    scheduleDiagnostics(document);
+    if (!lspReady) scheduleDiagnostics(document);
   }
 }
 
 function deactivate() {
+  stopLanguageServer();
   if (diagnostics) diagnostics.dispose();
   if (output) output.dispose();
+}
+
+function startLanguageServer() {
+  stopLanguageServer();
+  const uri = vscode.window.activeTextEditor ? vscode.window.activeTextEditor.document.uri : undefined;
+  const exe = findSnakeExecutable(uri);
+  let processHandle;
+  try {
+    processHandle = cp.spawn(exe, ["language-server"], { windowsHide: true, stdio: ["pipe", "pipe", "pipe"] });
+    lspProcess = processHandle;
+  } catch (error) {
+    output.appendLine(`Snake language server could not start: ${error.message}`);
+    lspProcess = undefined;
+    return;
+  }
+  lspBuffer = Buffer.alloc(0);
+  lspReady = false;
+  const initializeId = lspSequence++;
+  processHandle.stdout.on("data", data => {
+    if (lspProcess !== processHandle) return;
+    lspBuffer = Buffer.concat([lspBuffer, data]);
+    consumeLspMessages(initializeId);
+  });
+  processHandle.stderr.on("data", data => {
+    if (lspProcess === processHandle) output.append(data.toString("utf8"));
+  });
+  processHandle.on("error", error => {
+    if (lspProcess !== processHandle) return;
+    output.appendLine(`Snake language server error: ${error.message}. CLI diagnostics remain available.`);
+    lspProcess = undefined;
+    lspReady = false;
+    for (const document of vscode.workspace.textDocuments) scheduleDiagnostics(document);
+  });
+  processHandle.on("exit", code => {
+    if (lspProcess !== processHandle) return;
+    output.appendLine(`Snake language server exited with code ${code}. CLI diagnostics remain available.`);
+    lspProcess = undefined;
+    lspReady = false;
+    for (const document of vscode.workspace.textDocuments) scheduleDiagnostics(document);
+  });
+  sendLsp({ jsonrpc: "2.0", id: initializeId, method: "initialize", params: {
+    processId: process.pid,
+    rootUri: vscode.workspace.workspaceFolders && vscode.workspace.workspaceFolders.length
+      ? vscode.workspace.workspaceFolders[0].uri.toString() : null,
+    capabilities: {}
+  }});
+}
+
+function stopLanguageServer() {
+  if (!lspProcess) return;
+  try {
+    sendLsp({ jsonrpc: "2.0", id: lspSequence++, method: "shutdown", params: null });
+    sendLsp({ jsonrpc: "2.0", method: "exit", params: null });
+    lspProcess.kill();
+  } catch (_) {
+    // Process may already be gone.
+  }
+  lspProcess = undefined;
+  lspReady = false;
+}
+
+function sendLsp(message) {
+  if (!lspProcess || !lspProcess.stdin.writable) return;
+  const body = Buffer.from(JSON.stringify(message), "utf8");
+  lspProcess.stdin.write(`Content-Length: ${body.length}\r\n\r\n`);
+  lspProcess.stdin.write(body);
+}
+
+function consumeLspMessages(initializeId) {
+  while (true) {
+    const headerEnd = lspBuffer.indexOf("\r\n\r\n");
+    if (headerEnd < 0) return;
+    const header = lspBuffer.subarray(0, headerEnd).toString("ascii");
+    const match = header.match(/Content-Length:\s*(\d+)/i);
+    if (!match) {
+      lspBuffer = lspBuffer.subarray(headerEnd + 4);
+      continue;
+    }
+    const length = Number(match[1]);
+    if (lspBuffer.length < headerEnd + 4 + length) return;
+    const body = lspBuffer.subarray(headerEnd + 4, headerEnd + 4 + length).toString("utf8");
+    lspBuffer = lspBuffer.subarray(headerEnd + 4 + length);
+    let message;
+    try {
+      message = JSON.parse(body);
+    } catch (_) {
+      continue;
+    }
+    if (message.id === initializeId && message.result) {
+      lspReady = true;
+      for (const timer of checkTimers.values()) clearTimeout(timer);
+      checkTimers.clear();
+      diagnostics.clear();
+      sendLsp({ jsonrpc: "2.0", method: "initialized", params: {} });
+      for (const document of vscode.workspace.textDocuments) sendLspOpen(document);
+    } else if (message.method === "textDocument/publishDiagnostics") {
+      applyLspDiagnostics(message.params);
+    }
+  }
+}
+
+function sendLspOpen(document) {
+  if (!lspReady || !document || document.languageId !== "snake" || document.uri.scheme !== "file") return;
+  sendLsp({ jsonrpc: "2.0", method: "textDocument/didOpen", params: { textDocument: {
+    uri: document.uri.toString(), languageId: "snake", version: document.version, text: document.getText()
+  }}});
+}
+
+function sendLspChange(document) {
+  if (!lspReady || !document || document.languageId !== "snake" || document.uri.scheme !== "file") return;
+  sendLsp({ jsonrpc: "2.0", method: "textDocument/didChange", params: {
+    textDocument: { uri: document.uri.toString(), version: document.version },
+    contentChanges: [{ text: document.getText() }]
+  }});
+}
+
+function sendLspClose(document) {
+  if (!lspReady || !document || document.languageId !== "snake") return;
+  sendLsp({ jsonrpc: "2.0", method: "textDocument/didClose", params: {
+    textDocument: { uri: document.uri.toString() }
+  }});
+}
+
+function applyLspDiagnostics(params) {
+  if (!params || !params.uri) return;
+  const uri = vscode.Uri.parse(params.uri);
+  const converted = (params.diagnostics || []).map(item => {
+    const start = item.range && item.range.start ? item.range.start : { line: 0, character: 0 };
+    const end = item.range && item.range.end ? item.range.end : { line: start.line, character: start.character + 1 };
+    const severity = item.severity === 2 ? vscode.DiagnosticSeverity.Warning
+      : item.severity === 3 ? vscode.DiagnosticSeverity.Information : vscode.DiagnosticSeverity.Error;
+    const diagnostic = new vscode.Diagnostic(
+      new vscode.Range(start.line, start.character, end.line, Math.max(end.character, start.character + 1)),
+      item.message || "Snake diagnostic", severity);
+    diagnostic.source = item.source || "Snake";
+    diagnostic.code = item.code;
+    return diagnostic;
+  });
+  diagnostics.set(uri, converted);
+}
+
+async function debugCurrentFile() {
+  const editor = vscode.window.activeTextEditor;
+  if (!editor || editor.document.languageId !== "snake") return;
+  await editor.document.save();
+  await vscode.debug.startDebugging(vscode.workspace.getWorkspaceFolder(editor.document.uri), {
+    type: "snake",
+    request: "launch",
+    name: "Debug Current Snake File",
+    program: editor.document.uri.fsPath,
+    stopOnEntry: true
+  });
 }
 
 function sig(label, returns, params, documentation, insertText) {
@@ -179,7 +470,10 @@ function buildNamespaceMembers() {
       if (!map.get(base).includes(member)) map.get(base).push(member);
     }
   }
-  map.set("math", [...new Set([...(map.get("math") || []), "pi"])]);
+  map.set("math", [...new Set([...(map.get("math") || []), "pi", "e"])]);
+  map.set("Key", ["A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "K", "L", "M", "N", "O", "P", "Q", "R", "S", "T", "U", "V", "W", "X", "Y", "Z", "Left", "Right", "Up", "Down", "Space", "Escape", "Enter", "Shift", "Control", "Alt", "Tab", "Backspace", "Home", "End", "PageUp", "PageDown", "Insert", "Delete", "F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8", "F9", "F10", "F11", "F12"]);
+  map.set("MouseButton", ["Left", "Right", "Middle"]);
+  map.set("GamepadButton", ["A", "B", "X", "Y", "Start", "Back", "LeftThumb", "RightThumb", "LeftShoulder", "RightShoulder", "DpadUp", "DpadDown", "DpadLeft", "DpadRight"]);
   return map;
 }
 
@@ -189,21 +483,23 @@ function completionProvider() {
       const linePrefix = document.lineAt(position).text.slice(0, position.character);
       const memberMatch = linePrefix.match(/([A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*)\.([A-Za-z_]*)$/);
       if (memberMatch) {
-        return completionsForMember(memberMatch[1]);
+        return completionsForMember(document, memberMatch[1]);
       }
 
       const items = [];
       for (const keyword of keywords) items.push(item(keyword, vscode.CompletionItemKind.Keyword, "Snake keyword"));
       for (const typeName of types) {
         const completion = item(typeName, vscode.CompletionItemKind.TypeParameter, "Snake type");
-        if (["bool", "int", "float", "str", "list", "object"].includes(typeName)) {
+        if (["bool", "int", "float", "str", "list", "dict", "tuple", "object"].includes(typeName)) {
           completion.insertText = new vscode.SnippetString(`${typeName}(\${1})`);
         }
         items.push(completion);
       }
       for (const ns of namespaces) items.push(item(ns, vscode.CompletionItemKind.Module, "Snake built-in namespace"));
       items.push(functionCompletion("combine", "combine(value)", "Convert joined values into one str.", "combine(${1:\"Hello \"} ++ ${2:name})"));
-      items.push(functionCompletion("lf", "lf(type)", "Looking-for marker for typed input.", "lf(${1:int})"));
+      items.push(functionCompletion("lf", "lf(type, range?, validator?, fallback=?)", "Typed input conversion and validation contract.", "lf(${1:int}, ${2:1} t ${3:10}, fallback=${4:int(0)})"));
+      items.push(functionCompletion("assert", "assert(condition)", "Fails with a source diagnostic when condition is false.", "assert(${1:condition})"));
+      items.push(functionCompletion("fail", "fail(message)", "Raises a catchable explicit_failure error.", "fail(${1:\"message\"})"));
 
       for (const variable of findVariables(document)) items.push(item(variable.name, vscode.CompletionItemKind.Variable, variable.detail));
       for (const fn of findFunctions(document)) items.push(functionCompletion(fn.name, fn.signature, "User-defined Snake function.", `${fn.name}(${fn.snippetArgs})`));
@@ -212,8 +508,19 @@ function completionProvider() {
   };
 }
 
-function completionsForMember(base) {
-  const members = namespaceMembers.get(base) || [];
+function completionsForMember(document, base) {
+  const members = [...(namespaceMembers.get(base) || [])];
+  for (const member of findEnumMembers(document, base)) {
+    if (!members.includes(member)) members.push(member);
+  }
+  for (const property of findObjectProperties(document, base)) {
+    if (!members.includes(property)) members.push(property);
+  }
+  if (findCatchNames(document).includes(base)) {
+    for (const field of ["message", "category", "file", "line", "column"]) {
+      if (!members.includes(field)) members.push(field);
+    }
+  }
   return members.map(memberName => {
     const full = `${base}.${memberName}`;
     if (namespaceMembers.has(full)) return item(memberName, vscode.CompletionItemKind.Module, `${full} namespace`);
@@ -324,26 +631,17 @@ function formatWithSnakeCli(document) {
 
 function formatSnake(text, indentUnit) {
   const lines = text.replace(/\r\n/g, "\n").replace(/\r/g, "\n").split("\n");
-  let indent = 0;
   const out = [];
   for (const originalLine of lines) {
     const raw = originalLine.replace(/\t/g, indentUnit).replace(/[ \t]+$/g, "");
+    const indent = Math.floor((raw.match(/^\s*/)[0].length) / indentUnit.length);
     const trimmed = raw.trim();
     if (trimmed.length === 0) {
       out.push("");
       continue;
     }
 
-    if (/^(else\b|else\s+if\b)/.test(trimmed)) {
-      indent = Math.max(0, indent - 1);
-    }
-
     out.push(indentUnit.repeat(indent) + normalizeInlineSpacing(trimmed));
-
-    const withoutComment = stripComment(trimmed).trim();
-    if (opensBlock(withoutComment)) {
-      indent += 1;
-    }
   }
 
   while (out.length > 1 && out[out.length - 1] === "" && out[out.length - 2] === "") {
@@ -380,10 +678,6 @@ function normalizeInlineSpacing(line) {
     .replace(/,\s*/g, ", ");
 }
 
-function opensBlock(line) {
-  return /^(if\b.*\bthen:|else\s+if\b.*\bthen:|else:|while\b.*\bthen:|fn\b.*\bthen:)$/.test(line);
-}
-
 function stripComment(line) {
   let inString = false;
   let escaped = false;
@@ -410,6 +704,10 @@ function symbolProvider() {
       }
       for (const variable of findVariables(document)) {
         symbols.push(new vscode.DocumentSymbol(variable.name, variable.detail, vscode.SymbolKind.Variable, variable.range, variable.selectionRange));
+      }
+      for (const enumeration of findEnums(document)) {
+        symbols.push(new vscode.DocumentSymbol(enumeration.name, "Snake enum", vscode.SymbolKind.Enum,
+          enumeration.range, enumeration.selectionRange));
       }
       return symbols;
     }
@@ -438,7 +736,8 @@ function codeLensProvider() {
       const top = new vscode.Range(0, 0, 0, 0);
       return [
         new vscode.CodeLens(top, { title: "Run Snake file", command: "snake.runFile" }),
-        new vscode.CodeLens(top, { title: "Check Snake file", command: "snake.checkFile" })
+        new vscode.CodeLens(top, { title: "Check Snake file", command: "snake.checkFile" }),
+        new vscode.CodeLens(top, { title: "Test Snake file", command: "snake.testFile" })
       ];
     }
   };
@@ -460,10 +759,21 @@ async function checkCurrentFile(showOutput) {
   await runCheck(editor.document, showOutput);
 }
 
+async function testCurrentFile() {
+  const editor = vscode.window.activeTextEditor;
+  if (!editor || editor.document.languageId !== "snake") return;
+  await editor.document.save();
+  const exe = findSnakeExecutable(editor.document.uri);
+  const terminal = vscode.window.createTerminal("Snake Tests");
+  terminal.show();
+  terminal.sendText(`${quoteForShell(exe)} test ${quoteForShell(editor.document.uri.fsPath)}`);
+}
+
 function restartDiagnostics() {
   diagnostics.clear();
+  startLanguageServer();
   for (const document of vscode.workspace.textDocuments) {
-    scheduleDiagnostics(document);
+    if (!lspReady) scheduleDiagnostics(document);
   }
 }
 
@@ -507,20 +817,29 @@ async function runCheck(document, showOutput) {
 
 function parseSnakeDiagnostics(text, document) {
   if (!text.trim()) return [];
-  const header = text.match(/Snake (Syntax|Type|Name|Runtime|Internal) Error in .+ at line (\d+), column (\d+)/);
-  if (!header) {
+  const headers = [...text.matchAll(/Snake (.+?) (?:Error|Failure) in .+ at line (\d+), column (\d+)/g)];
+  if (headers.length === 0) {
     return [new vscode.Diagnostic(new vscode.Range(0, 0, 0, 1), text.trim(), vscode.DiagnosticSeverity.Error)];
   }
-  const line = Math.max(0, Number(header[2]) - 1);
-  const col = Math.max(0, Number(header[3]) - 1);
-  const sourceLine = document.lineAt(Math.min(line, document.lineCount - 1));
-  const range = new vscode.Range(line, Math.min(col, sourceLine.text.length), line, Math.min(sourceLine.text.length, col + 1));
-  const lines = text.split(/\r?\n/);
-  const blankBeforeMessage = lines.findIndex((value, index) => index > 3 && value.trim() === "");
-  const message = (blankBeforeMessage >= 0 ? lines.slice(blankBeforeMessage + 1).join("\n") : text).trim();
-  const diagnostic = new vscode.Diagnostic(range, message, vscode.DiagnosticSeverity.Error);
-  diagnostic.source = "Snake";
-  return [diagnostic];
+  return headers.map((header, index) => {
+    const blockStart = header.index;
+    const blockEnd = index + 1 < headers.length ? headers[index + 1].index : text.length;
+    const block = text.slice(blockStart, blockEnd).trim();
+    const requestedLine = Math.max(0, Number(header[2]) - 1);
+    const line = Math.min(requestedLine, document.lineCount - 1);
+    const sourceLine = document.lineAt(line);
+    const col = Math.min(Math.max(0, Number(header[3]) - 1), sourceLine.text.length);
+    const underline = block.match(/^\s*(\^~*)\s*$/m);
+    const length = underline ? underline[1].length : 1;
+    const range = new vscode.Range(line, col, line, Math.min(sourceLine.text.length, col + length));
+    const blockLines = block.split(/\r?\n/);
+    const lastUnderline = blockLines.map(value => /^\s*\^~*\s*$/.test(value)).lastIndexOf(true);
+    const message = (lastUnderline >= 0 ? blockLines.slice(lastUnderline + 1) : blockLines.slice(1))
+      .join("\n").trim();
+    const diagnostic = new vscode.Diagnostic(range, message || block, vscode.DiagnosticSeverity.Error);
+    diagnostic.source = "Snake";
+    return diagnostic;
+  });
 }
 
 function findSnakeExecutable(uri) {
@@ -550,7 +869,7 @@ function findVariables(document) {
   const seen = new Set();
   for (let line = 0; line < document.lineCount; line++) {
     const text = stripComment(document.lineAt(line).text);
-    const match = text.match(/^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=/);
+    const match = text.match(/^\s*(?:const\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=/);
     if (!match || seen.has(match[1])) continue;
     seen.add(match[1]);
     const start = document.lineAt(line).text.indexOf(match[1]);
@@ -559,6 +878,66 @@ function findVariables(document) {
     variables.push({ name: match[1], detail: "Snake variable", range, selectionRange });
   }
   return variables;
+}
+
+function findEnums(document) {
+  const enums = [];
+  for (let line = 0; line < document.lineCount; line++) {
+    const text = stripComment(document.lineAt(line).text);
+    const match = text.match(/^\s*enum\s+([A-Za-z_][A-Za-z0-9_]*)\s+then:/);
+    if (!match) continue;
+    const name = match[1];
+    const start = document.lineAt(line).text.indexOf(name);
+    const range = new vscode.Range(line, 0, line, document.lineAt(line).text.length);
+    const selectionRange = new vscode.Range(line, start, line, start + name.length);
+    enums.push({ name, range, selectionRange });
+  }
+  return enums;
+}
+
+function findCatchNames(document) {
+  const names = [];
+  for (let line = 0; line < document.lineCount; line++) {
+    const match = stripComment(document.lineAt(line).text).match(/^\s*catch\s+([A-Za-z_][A-Za-z0-9_]*)\s+then:/);
+    if (match && !names.includes(match[1])) names.push(match[1]);
+  }
+  return names;
+}
+
+function findEnumMembers(document, enumName) {
+  const members = [];
+  let inEnum = false;
+  let baseIndent = 0;
+  for (let line = 0; line < document.lineCount; line++) {
+    const raw = document.lineAt(line).text;
+    const text = stripComment(raw);
+    const declaration = text.match(/^(\s*)enum\s+([A-Za-z_][A-Za-z0-9_]*)\s+then:/);
+    if (declaration) {
+      inEnum = declaration[2] === enumName;
+      baseIndent = declaration[1].length;
+      continue;
+    }
+    if (!inEnum || !text.trim()) continue;
+    const indent = text.match(/^\s*/)[0].length;
+    if (indent <= baseIndent) {
+      inEnum = false;
+      continue;
+    }
+    const member = text.trim().match(/^([A-Za-z_][A-Za-z0-9_]*)$/);
+    if (member) members.push(member[1]);
+  }
+  return members;
+}
+
+function findObjectProperties(document, base) {
+  const escaped = base.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const expression = new RegExp(`^\\s*${escaped}\\.([A-Za-z_][A-Za-z0-9_]*)\\s*(?:=|\\+=|-=|\\*=|\/=|%=)`);
+  const properties = [];
+  for (let line = 0; line < document.lineCount; line++) {
+    const match = stripComment(document.lineAt(line).text).match(expression);
+    if (match && !properties.includes(match[1])) properties.push(match[1]);
+  }
+  return properties;
 }
 
 function findFunctions(document) {

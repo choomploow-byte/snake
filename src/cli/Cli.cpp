@@ -1,12 +1,15 @@
 #include "cli/Cli.h"
 
 #include "diagnostics/Error.h"
+#include "dap/DebugAdapter.h"
 #include "formatter/Formatter.h"
 #include "interpreter/Interpreter.h"
 #include "interpreter/SemanticAnalyzer.h"
 #include "lexer/Lexer.h"
+#include "lsp/LanguageServer.h"
 #include "parser/Parser.h"
 #include "platform/windows/ConsoleControl.h"
+#include "project/Project.h"
 #include "updater/Updater.h"
 #include "version/Version.h"
 
@@ -15,11 +18,14 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <optional>
 #include <sstream>
 
 #ifdef _WIN32
 #include <windows.h>
 #include <shellapi.h>
+#include <fcntl.h>
+#include <io.h>
 #endif
 
 namespace snake {
@@ -43,12 +49,22 @@ Program parseProgram(const std::filesystem::path& path, const std::string& sourc
     return parser.parse();
 }
 
+struct ExecutionOptions {
+    bool headless = false;
+    bool allowHeadlessAudio = false;
+    std::vector<std::string> scriptArguments;
+};
+
 void printHelp() {
     std::cout
         << "Snake " << componentVersions().snake << "\n\n"
         << "Commands:\n"
-        << "  SNK run <file.snk>                  Run a Snake program\n"
-        << "  SNK check <file.snk>                Check syntax and structural semantics\n"
+        << "  SNK run <file.snk|snake.project>    Run a Snake file or project\n"
+        << "  SNK check <file.snk|snake.project>  Check a file or complete project\n"
+        << "  SNK test <file.snk|snake.project>   Run functions whose names begin with test_\n"
+        << "  SNK build <snake.project>           Build a portable project folder\n"
+        << "  SNK language-server                 Start the stdio Language Server\n"
+        << "  SNK debug-adapter                   Start the stdio Debug Adapter\n"
         << "  SNK format <file.snk>               Format a Snake source file\n"
         << "  SNK format <file.snk> --check       Check whether formatting changes are needed\n"
         << "  SNK documentation                   Open local offline documentation\n"
@@ -57,6 +73,10 @@ void printHelp() {
         << "  SNK --update newest                 Alias for 'SNK --update install'\n"
         << "  SNK --version                       Show component versions\n"
         << "  SNK --help                          Show this help\n"
+        << "\nRun options:\n"
+        << "  --headless                          Disable visual and GPU APIs\n"
+        << "  --allow-headless-audio              Permit explicit audio use while headless\n"
+        << "  -- <arguments>                      Pass remaining values to args.get()\n"
         << "\n"
         << "Compatibility aliases:\n"
         << "  SNK version\n"
@@ -77,25 +97,164 @@ void pauseIfRequested(bool pause) {
     std::getline(std::cin, ignored);
 }
 
-int checkFile(const std::filesystem::path& path, bool quiet) {
+void setProtocolBinaryMode() {
+#ifdef _WIN32
+    _setmode(_fileno(stdin), _O_BINARY);
+    _setmode(_fileno(stdout), _O_BINARY);
+#endif
+}
+
+int checkFile(const std::filesystem::path& path, bool quiet, const ExecutionOptions& options = {}) {
     const std::string source = readFile(path);
     Program program = parseProgram(path, source);
-    SemanticAnalyzer analyzer;
-    analyzer.analyze(program);
+    SemanticAnalyzer analyzer(options.headless, options.allowHeadlessAudio);
+    const auto errors = analyzer.analyzeAll(program);
+    if (!errors.empty()) {
+        for (std::size_t i = 0; i < errors.size(); ++i) {
+            if (i != 0) {
+                std::cerr << "\n";
+            }
+            std::cerr << formatSnakeError(errors[i], source);
+        }
+        return 3;
+    }
     if (!quiet) {
         std::cout << path.string() << " is OK\n";
     }
     return 0;
 }
 
-int runFile(const std::filesystem::path& path) {
+int testFile(const std::filesystem::path& path, const ExecutionOptions& options = {}) {
     const std::string source = readFile(path);
     Program program = parseProgram(path, source);
-    SemanticAnalyzer analyzer;
+    SemanticAnalyzer analyzer(options.headless, options.allowHeadlessAudio);
+    analyzer.analyze(program);
+
+    std::istringstream input;
+    Interpreter interpreter(input, std::cout, std::cerr);
+    interpreter.setHeadless(options.headless, options.allowHeadlessAudio);
+    interpreter.setScriptArguments(options.scriptArguments);
+    interpreter.execute(program, source);
+
+    std::vector<const FunctionStmt*> tests;
+    for (const auto& statement : program.statements) {
+        if (const auto* function = dynamic_cast<const FunctionStmt*>(statement.get());
+            function && function->name.starts_with("test_")) {
+            tests.push_back(function);
+        }
+    }
+
+    int passed = 0;
+    int failed = 0;
+    for (const auto* test : tests) {
+        try {
+            (void)interpreter.callUserFunction(test->name, {}, test->location);
+            ++passed;
+            std::cout << "[pass] " << test->name << "\n";
+        } catch (const SnakeError& error) {
+            ++failed;
+            std::cout << "[fail] " << test->name << "\n";
+            std::cerr << formatSnakeError(error, source) << "\n";
+        }
+    }
+
+    std::cout << "\n" << passed << " passed, " << failed << " failed, " << tests.size() << " total\n";
+    return failed == 0 ? 0 : 1;
+}
+
+int runFile(const std::filesystem::path& path, const ExecutionOptions& options = {}) {
+    const std::string source = readFile(path);
+    Program program = parseProgram(path, source);
+    SemanticAnalyzer analyzer(options.headless, options.allowHeadlessAudio);
     analyzer.analyze(program);
     Interpreter interpreter(std::cin, std::cout, std::cerr);
+    interpreter.setHeadless(options.headless, options.allowHeadlessAudio);
+    interpreter.setScriptArguments(options.scriptArguments);
     interpreter.execute(program, source);
     return 0;
+}
+
+std::string projectSourceFor(const LoadedProject& project, const SourceLocation& location) {
+    const auto found = project.sourceText.find(location.file);
+    if (found != project.sourceText.end()) return found->second;
+    if (!location.file.empty()) {
+        try {
+            return readFile(location.file);
+        } catch (...) {
+        }
+    }
+    return {};
+}
+
+int checkProject(const std::filesystem::path& path, bool quiet, const ExecutionOptions& options = {}) {
+    LoadedProject project = loadProject(path);
+    SemanticAnalyzer analyzer(options.headless, options.allowHeadlessAudio);
+    const auto errors = analyzer.analyzeAll(project.program);
+    if (!errors.empty()) {
+        for (std::size_t i = 0; i < errors.size(); ++i) {
+            if (i != 0) std::cerr << "\n";
+            std::cerr << formatSnakeError(errors[i], projectSourceFor(project, errors[i].location()));
+        }
+        return 3;
+    }
+    if (!quiet) {
+        std::cout << project.config.manifest.string() << " is OK ("
+                  << project.config.sources.size() << " source file(s))\n";
+    }
+    return 0;
+}
+
+int runProject(const std::filesystem::path& path, const ExecutionOptions& options = {}) {
+    LoadedProject project = loadProject(path);
+    SemanticAnalyzer analyzer(options.headless, options.allowHeadlessAudio);
+    analyzer.analyze(project.program);
+    Interpreter interpreter(std::cin, std::cout, std::cerr);
+    interpreter.setHeadless(options.headless, options.allowHeadlessAudio);
+    interpreter.setScriptArguments(options.scriptArguments);
+    interpreter.setProjectContext(project.config.root, project.config.assetRoot);
+    interpreter.execute(project.program, {});
+    return 0;
+}
+
+int testProject(const std::filesystem::path& path, const ExecutionOptions& options = {}) {
+    LoadedProject project = loadProject(path);
+    SemanticAnalyzer analyzer(options.headless, options.allowHeadlessAudio);
+    analyzer.analyze(project.program);
+
+    std::istringstream input;
+    Interpreter interpreter(input, std::cout, std::cerr);
+    interpreter.setHeadless(options.headless, options.allowHeadlessAudio);
+    interpreter.setScriptArguments(options.scriptArguments);
+    interpreter.setProjectContext(project.config.root, project.config.assetRoot);
+    interpreter.execute(project.program, {});
+
+    std::vector<const FunctionStmt*> tests;
+    for (const auto& statement : project.program.statements) {
+        if (const auto* function = dynamic_cast<const FunctionStmt*>(statement.get());
+            function && function->name.starts_with("test_")) {
+            tests.push_back(function);
+        }
+    }
+
+    int passed = 0;
+    int failed = 0;
+    for (const auto* test : tests) {
+        try {
+            (void)interpreter.callUserFunction(test->name, {}, test->location);
+            ++passed;
+            std::cout << "[pass] " << test->name << "\n";
+        } catch (const SnakeError& error) {
+            ++failed;
+            std::cout << "[fail] " << test->name << "\n";
+            std::cerr << formatSnakeError(error, projectSourceFor(project, error.location())) << "\n";
+        }
+    }
+    std::cout << "\n" << passed << " passed, " << failed << " failed, " << tests.size() << " total\n";
+    return failed == 0 ? 0 : 1;
+}
+
+bool isProjectTarget(const std::filesystem::path& path) {
+    return path.filename() == "snake.project" || std::filesystem::is_directory(path);
 }
 
 std::filesystem::path executablePath() {
@@ -111,6 +270,32 @@ std::filesystem::path executablePath() {
 #else
     return std::filesystem::current_path();
 #endif
+}
+
+int buildCommand(const std::vector<std::string>& args) {
+    std::filesystem::path output;
+    std::vector<std::string> rest;
+    for (std::size_t i = 0; i < args.size(); ++i) {
+        if (args[i] == "--output") {
+            if (i + 1 >= args.size()) {
+                std::cerr << "Usage: SNK build <snake.project> [--output <folder>]\n";
+                return 2;
+            }
+            output = args[++i];
+        } else {
+            rest.push_back(args[i]);
+        }
+    }
+    if (rest.size() != 1 || !isProjectTarget(rest[0])) {
+        std::cerr << "Usage: SNK build <snake.project> [--output <folder>]\n";
+        return 2;
+    }
+    LoadedProject project = loadProject(rest[0]);
+    SemanticAnalyzer analyzer;
+    analyzer.analyze(project.program);
+    const auto destination = buildProjectBundle(project.config, executablePath(), output);
+    std::cout << "Built " << project.config.name << " at " << destination.string() << "\n";
+    return 0;
 }
 
 std::filesystem::path documentationHome() {
@@ -274,6 +459,14 @@ int runCli(const std::vector<std::string>& args) {
         if (command == "documentation") {
             return openDocumentation();
         }
+        if (command == "language-server" || command == "lsp") {
+            setProtocolBinaryMode();
+            return runLanguageServer(std::cin, std::cout);
+        }
+        if (command == "debug-adapter" || command == "dap") {
+            setProtocolBinaryMode();
+            return runDebugAdapter(std::cin, std::cout);
+        }
         if (command == "--update") {
             return updateCommand(std::vector<std::string>(args.begin() + 1, args.end()));
         }
@@ -285,33 +478,61 @@ int runCli(const std::vector<std::string>& args) {
             }
             return code;
         }
+        if (command == "build") {
+            const int code = buildCommand(std::vector<std::string>(args.begin() + 1, args.end()));
+            if (code == 0) printUpdateNoticeIfAvailable();
+            return code;
+        }
         if (command == "debug") {
-            std::cerr << "Snake debugging is not available in this phase yet. The Debug Adapter Protocol server is planned next.\n";
-            return 0;
+            std::cerr << "Use 'SNK debug-adapter' from a DAP client such as the Snake VS Code extension.\n";
+            return 2;
         }
 
-        if (command == "run" || command == "check") {
-            std::vector<std::string> rest(args.begin() + 1, args.end());
-            rest.erase(std::remove_if(rest.begin(), rest.end(), [&](const std::string& arg) {
-                if (arg == "--pause-on-exit") {
+        if (command == "run" || command == "check" || command == "test") {
+            ExecutionOptions options;
+            std::optional<std::filesystem::path> target;
+            bool scriptArguments = false;
+            for (std::size_t i = 1; i < args.size(); ++i) {
+                const std::string& arg = args[i];
+                if (scriptArguments) {
+                    options.scriptArguments.push_back(arg);
+                } else if (arg == "--") {
+                    scriptArguments = true;
+                } else if (arg == "--pause-on-exit") {
                     pauseOnExit = true;
-                    return true;
+                } else if (arg == "--headless") {
+                    options.headless = true;
+                } else if (arg == "--allow-headless-audio") {
+                    options.headless = true;
+                    options.allowHeadlessAudio = true;
+                } else if (!target) {
+                    target = std::filesystem::path(arg);
+                } else if (command == "run") {
+                    options.scriptArguments.push_back(arg);
+                } else {
+                    std::cerr << "Only SNK run accepts script arguments.\n";
+                    pauseIfRequested(pauseOnExit);
+                    return 2;
                 }
-                return false;
-            }), rest.end());
+            }
 
-            if (rest.size() != 1) {
-                std::cerr << "Expected exactly one .snk file.\n";
+            if (!target) {
+                std::cerr << "Expected exactly one .snk file or snake.project.\n";
                 pauseIfRequested(pauseOnExit);
                 return 2;
             }
-            const std::filesystem::path path = rest[0];
-            if (path.extension() != ".snk") {
-                std::cerr << "Snake source files must end in .snk.\n";
+            const std::filesystem::path path = *target;
+            const bool project = isProjectTarget(path);
+            if (!project && path.extension() != ".snk") {
+                std::cerr << "Expected a .snk file, snake.project, or project directory.\n";
                 pauseIfRequested(pauseOnExit);
                 return 2;
             }
-            const int code = command == "run" ? runFile(path) : checkFile(path, false);
+            const int code = project
+                ? (command == "run" ? runProject(path, options)
+                                     : (command == "check" ? checkProject(path, false, options) : testProject(path, options)))
+                : (command == "run" ? runFile(path, options)
+                                     : (command == "check" ? checkFile(path, false, options) : testFile(path, options)));
             if (code == 0) {
                 printUpdateNoticeIfAvailable();
             }
@@ -325,6 +546,13 @@ int runCli(const std::vector<std::string>& args) {
             if (code == 0) {
                 printUpdateNoticeIfAvailable();
             }
+            pauseIfRequested(pauseOnExit);
+            return code;
+        }
+        if (isProjectTarget(command)) {
+            pauseOnExit = true;
+            const int code = runProject(command);
+            if (code == 0) printUpdateNoticeIfAvailable();
             pauseIfRequested(pauseOnExit);
             return code;
         }
@@ -342,8 +570,8 @@ int runCli(const std::vector<std::string>& args) {
         std::cerr << formatSnakeError(error, source);
         pauseIfRequested(pauseOnExit);
         return error.kind() == ErrorKind::Syntax || error.kind() == ErrorKind::Name || error.kind() == ErrorKind::Type ? 3 : 4;
-    } catch (const std::exception& error) {
-        std::cerr << "Snake Internal Error\n\n" << error.what() << "\n";
+    } catch (const std::exception&) {
+        std::cerr << "Snake Internal Error\n\nAn unexpected internal failure occurred.\n";
         pauseIfRequested(pauseOnExit);
         return 5;
     }

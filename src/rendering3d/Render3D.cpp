@@ -1,9 +1,15 @@
 #include "rendering3d/Render3D.h"
 
+#include "engine/FrameRuntime.h"
+#include "rendering3d/ObjLoader.h"
+
 #include <chrono>
+#include <array>
 #include <cstring>
 #include <cmath>
 #include <iterator>
+#include <map>
+#include <unordered_map>
 
 #ifdef _WIN32
 #include <d3d11.h>
@@ -24,6 +30,7 @@ using namespace DirectX;
 struct Vertex {
     XMFLOAT3 position;
     XMFLOAT3 normal;
+    XMFLOAT2 texcoord;
 };
 
 struct Constants {
@@ -34,10 +41,18 @@ struct Constants {
 };
 
 struct ObjectState {
+    std::int64_t meshId = 0;
     XMFLOAT3 position{0.0f, 0.0f, 0.0f};
     XMFLOAT3 rotation{0.0f, 0.0f, 0.0f};
     XMFLOAT3 scale{1.0f, 1.0f, 1.0f};
     XMFLOAT4 color{0.15f, 0.75f, 0.95f, 1.0f};
+};
+
+struct MeshState {
+    ObjMeshData data;
+    ComPtr<ID3D11Buffer> vertexBuffer;
+    ComPtr<ID3D11Buffer> indexBuffer;
+    UINT indexCount = 0;
 };
 
 struct State {
@@ -48,8 +63,11 @@ struct State {
     bool closeRequested = true;
     double fovDegrees = 70.0;
     XMFLOAT3 lightDirection{-0.4f, -1.0f, 0.6f};
-    ObjectState cube;
-    bool cubeCreated = false;
+    std::map<std::int64_t, MeshState> meshes;
+    std::map<std::int64_t, ObjectState> models;
+    std::unordered_map<std::string, std::int64_t> meshCache;
+    std::int64_t nextMeshId = 1;
+    std::int64_t nextModelId = 1;
 
     ComPtr<ID3D11Device> device;
     ComPtr<ID3D11DeviceContext> context;
@@ -60,10 +78,7 @@ struct State {
     ComPtr<ID3D11VertexShader> vertexShader;
     ComPtr<ID3D11PixelShader> pixelShader;
     ComPtr<ID3D11InputLayout> inputLayout;
-    ComPtr<ID3D11Buffer> vertexBuffer;
-    ComPtr<ID3D11Buffer> indexBuffer;
     ComPtr<ID3D11Buffer> constantBuffer;
-    UINT indexCount = 0;
 
     std::chrono::steady_clock::time_point lastFrame = std::chrono::steady_clock::now();
     double delta = 0.0;
@@ -92,6 +107,9 @@ std::wstring widen(const std::string& value) {
 
 LRESULT CALLBACK windowProc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam) {
     switch (message) {
+    case WM_MOUSEWHEEL:
+        engine::recordMouseWheel(static_cast<double>(GET_WHEEL_DELTA_WPARAM(wparam)) / WHEEL_DELTA);
+        return 0;
     case WM_CLOSE:
         state().closeRequested = true;
         DestroyWindow(hwnd);
@@ -150,6 +168,7 @@ struct VSInput
 {
     float3 position : POSITION;
     float3 normal : NORMAL;
+    float2 texcoord : TEXCOORD;
 };
 
 struct VSOutput
@@ -161,8 +180,8 @@ struct VSOutput
 VSOutput vsMain(VSInput input)
 {
     VSOutput output;
-    output.position = mul(worldViewProjection, float4(input.position, 1.0));
-    output.normal = normalize(mul((float3x3)world, input.normal));
+    output.position = mul(float4(input.position, 1.0), worldViewProjection);
+    output.normal = normalize(mul(input.normal, (float3x3)world));
     return output;
 }
 
@@ -196,8 +215,9 @@ float4 psMain(VSOutput input) : SV_TARGET
     D3D11_INPUT_ELEMENT_DESC layout[] = {
         {"POSITION", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0, 0, D3D11_INPUT_PER_VERTEX_DATA, 0},
         {"NORMAL", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0, 12, D3D11_INPUT_PER_VERTEX_DATA, 0},
+        {"TEXCOORD", 0, DXGI_FORMAT_R32G32_FLOAT, 0, 24, D3D11_INPUT_PER_VERTEX_DATA, 0},
     };
-    hr = s.device->CreateInputLayout(layout, 2, vsBlob->GetBufferPointer(), vsBlob->GetBufferSize(), s.inputLayout.GetAddressOf());
+    hr = s.device->CreateInputLayout(layout, 3, vsBlob->GetBufferPointer(), vsBlob->GetBufferSize(), s.inputLayout.GetAddressOf());
     return SUCCEEDED(hr);
 }
 
@@ -276,8 +296,11 @@ bool createDeviceResources() {
 void releaseResources() {
     auto& s = state();
     s.constantBuffer.Reset();
-    s.indexBuffer.Reset();
-    s.vertexBuffer.Reset();
+    for (auto& [id, mesh] : s.meshes) {
+        (void)id;
+        mesh.indexBuffer.Reset();
+        mesh.vertexBuffer.Reset();
+    }
     s.inputLayout.Reset();
     s.pixelShader.Reset();
     s.vertexShader.Reset();
@@ -287,7 +310,36 @@ void releaseResources() {
     s.swapChain.Reset();
     s.context.Reset();
     s.device.Reset();
-    s.cubeCreated = false;
+}
+
+bool uploadMesh(MeshState& mesh) {
+    auto& s = state();
+    if (mesh.vertexBuffer && mesh.indexBuffer) return true;
+    if (!s.device || mesh.data.vertices.empty() || mesh.data.indices.empty()) return false;
+    std::vector<Vertex> vertices;
+    vertices.reserve(mesh.data.vertices.size());
+    for (const auto& source : mesh.data.vertices) {
+        vertices.push_back({{source.x, source.y, source.z}, {source.nx, source.ny, source.nz}, {source.u, source.v}});
+    }
+    D3D11_BUFFER_DESC vertexDesc{};
+    vertexDesc.ByteWidth = static_cast<UINT>(vertices.size() * sizeof(Vertex));
+    vertexDesc.Usage = D3D11_USAGE_DEFAULT;
+    vertexDesc.BindFlags = D3D11_BIND_VERTEX_BUFFER;
+    D3D11_SUBRESOURCE_DATA vertexData{};
+    vertexData.pSysMem = vertices.data();
+    HRESULT hr = s.device->CreateBuffer(&vertexDesc, &vertexData, mesh.vertexBuffer.ReleaseAndGetAddressOf());
+    if (FAILED(hr)) return false;
+
+    D3D11_BUFFER_DESC indexDesc{};
+    indexDesc.ByteWidth = static_cast<UINT>(mesh.data.indices.size() * sizeof(std::uint32_t));
+    indexDesc.Usage = D3D11_USAGE_DEFAULT;
+    indexDesc.BindFlags = D3D11_BIND_INDEX_BUFFER;
+    D3D11_SUBRESOURCE_DATA indexData{};
+    indexData.pSysMem = mesh.data.indices.data();
+    hr = s.device->CreateBuffer(&indexDesc, &indexData, mesh.indexBuffer.ReleaseAndGetAddressOf());
+    if (FAILED(hr)) return false;
+    mesh.indexCount = static_cast<UINT>(mesh.data.indices.size());
+    return true;
 }
 
 } // namespace
@@ -329,6 +381,7 @@ bool open(std::int64_t width, std::int64_t height, const std::string& title) {
     }
     s.lastFrame = std::chrono::steady_clock::now();
     s.delta = 0.0;
+    engine::resetFrameState(s.hwnd);
     return true;
 #else
     (void)width; (void)height; (void)title;
@@ -359,52 +412,79 @@ std::int64_t createCube(double size) {
     auto& s = state();
     if (!s.device) return 0;
     const float h = static_cast<float>(size * 0.5);
-    Vertex vertices[] = {
-        {{-h, -h, -h}, {0, 0, -1}}, {{-h, h, -h}, {0, 0, -1}}, {{h, h, -h}, {0, 0, -1}}, {{h, -h, -h}, {0, 0, -1}},
-        {{-h, -h, h}, {0, 0, 1}}, {{h, -h, h}, {0, 0, 1}}, {{h, h, h}, {0, 0, 1}}, {{-h, h, h}, {0, 0, 1}},
-        {{-h, h, -h}, {0, 1, 0}}, {{-h, h, h}, {0, 1, 0}}, {{h, h, h}, {0, 1, 0}}, {{h, h, -h}, {0, 1, 0}},
-        {{-h, -h, -h}, {0, -1, 0}}, {{h, -h, -h}, {0, -1, 0}}, {{h, -h, h}, {0, -1, 0}}, {{-h, -h, h}, {0, -1, 0}},
-        {{-h, -h, -h}, {-1, 0, 0}}, {{-h, -h, h}, {-1, 0, 0}}, {{-h, h, h}, {-1, 0, 0}}, {{-h, h, -h}, {-1, 0, 0}},
-        {{h, -h, -h}, {1, 0, 0}}, {{h, h, -h}, {1, 0, 0}}, {{h, h, h}, {1, 0, 0}}, {{h, -h, h}, {1, 0, 0}},
+    ObjMeshData data;
+    const auto addFace = [&data](std::array<float, 3> a, std::array<float, 3> b,
+                                 std::array<float, 3> c, std::array<float, 3> d,
+                                 std::array<float, 3> normal) {
+        const std::array<std::array<float, 3>, 6> points = {a, b, c, a, c, d};
+        const std::array<std::array<float, 2>, 6> uv = {{{0, 1}, {0, 0}, {1, 0}, {0, 1}, {1, 0}, {1, 1}}};
+        for (std::size_t index = 0; index < points.size(); ++index) {
+            data.vertices.push_back({points[index][0], points[index][1], points[index][2],
+                                     normal[0], normal[1], normal[2], uv[index][0], uv[index][1]});
+            data.indices.push_back(static_cast<std::uint32_t>(data.indices.size()));
+        }
     };
-    unsigned short indices[] = {
-        0, 1, 2, 0, 2, 3,
-        4, 5, 6, 4, 6, 7,
-        8, 9, 10, 8, 10, 11,
-        12, 13, 14, 12, 14, 15,
-        16, 17, 18, 16, 18, 19,
-        20, 21, 22, 20, 22, 23,
-    };
-
-    D3D11_BUFFER_DESC vertexDesc{};
-    vertexDesc.ByteWidth = sizeof(vertices);
-    vertexDesc.Usage = D3D11_USAGE_DEFAULT;
-    vertexDesc.BindFlags = D3D11_BIND_VERTEX_BUFFER;
-    D3D11_SUBRESOURCE_DATA vertexData{};
-    vertexData.pSysMem = vertices;
-    HRESULT hr = s.device->CreateBuffer(&vertexDesc, &vertexData, s.vertexBuffer.ReleaseAndGetAddressOf());
-    if (FAILED(hr)) return 0;
-
-    D3D11_BUFFER_DESC indexDesc{};
-    indexDesc.ByteWidth = sizeof(indices);
-    indexDesc.Usage = D3D11_USAGE_DEFAULT;
-    indexDesc.BindFlags = D3D11_BIND_INDEX_BUFFER;
-    D3D11_SUBRESOURCE_DATA indexData{};
-    indexData.pSysMem = indices;
-    hr = s.device->CreateBuffer(&indexDesc, &indexData, s.indexBuffer.ReleaseAndGetAddressOf());
-    if (FAILED(hr)) return 0;
-    s.indexCount = static_cast<UINT>(std::size(indices));
-    s.cubeCreated = true;
-    return 1;
+    addFace({-h, -h, -h}, {-h, h, -h}, {h, h, -h}, {h, -h, -h}, {0, 0, -1});
+    addFace({-h, -h, h}, {h, -h, h}, {h, h, h}, {-h, h, h}, {0, 0, 1});
+    addFace({-h, h, -h}, {-h, h, h}, {h, h, h}, {h, h, -h}, {0, 1, 0});
+    addFace({-h, -h, -h}, {h, -h, -h}, {h, -h, h}, {-h, -h, h}, {0, -1, 0});
+    addFace({-h, -h, -h}, {-h, -h, h}, {-h, h, h}, {-h, h, -h}, {-1, 0, 0});
+    addFace({h, -h, -h}, {h, h, -h}, {h, h, h}, {h, -h, h}, {1, 0, 0});
+    const std::int64_t meshId = s.nextMeshId++;
+    auto [meshIt, inserted] = s.meshes.emplace(meshId, MeshState{std::move(data)});
+    (void)inserted;
+    if (!uploadMesh(meshIt->second)) {
+        s.meshes.erase(meshIt);
+        return 0;
+    }
+    return createModel(meshId);
 #else
     (void)size;
     return 0;
 #endif
 }
 
+std::int64_t loadMesh(const std::string& path) {
+#ifdef _WIN32
+    auto& s = state();
+    const auto cached = s.meshCache.find(path);
+    if (cached != s.meshCache.end()) return cached->second;
+    ObjMeshData data = loadObjMesh(path);
+    const std::int64_t id = s.nextMeshId++;
+    auto [found, inserted] = s.meshes.emplace(id, MeshState{std::move(data)});
+    (void)inserted;
+    if (s.device && !uploadMesh(found->second)) {
+        s.meshes.erase(found);
+        return 0;
+    }
+    s.meshCache[path] = id;
+    return id;
+#else
+    (void)path;
+    return 0;
+#endif
+}
+
+std::int64_t createModel(std::int64_t meshId) {
+#ifdef _WIN32
+    auto& s = state();
+    const auto found = s.meshes.find(meshId);
+    if (found == s.meshes.end() || !uploadMesh(found->second)) return 0;
+    const std::int64_t id = s.nextModelId++;
+    ObjectState model;
+    model.meshId = meshId;
+    s.models[id] = model;
+    return id;
+#else
+    (void)meshId;
+    return 0;
+#endif
+}
+
 void setPosition(std::int64_t id, double x, double y, double z) {
 #ifdef _WIN32
-    if (id == 1) state().cube.position = XMFLOAT3(static_cast<float>(x), static_cast<float>(y), static_cast<float>(z));
+    const auto found = state().models.find(id);
+    if (found != state().models.end()) found->second.position = XMFLOAT3(static_cast<float>(x), static_cast<float>(y), static_cast<float>(z));
 #else
     (void)id; (void)x; (void)y; (void)z;
 #endif
@@ -412,7 +492,8 @@ void setPosition(std::int64_t id, double x, double y, double z) {
 
 void setRotation(std::int64_t id, double x, double y, double z) {
 #ifdef _WIN32
-    if (id == 1) state().cube.rotation = XMFLOAT3(static_cast<float>(x), static_cast<float>(y), static_cast<float>(z));
+    const auto found = state().models.find(id);
+    if (found != state().models.end()) found->second.rotation = XMFLOAT3(static_cast<float>(x), static_cast<float>(y), static_cast<float>(z));
 #else
     (void)id; (void)x; (void)y; (void)z;
 #endif
@@ -420,7 +501,8 @@ void setRotation(std::int64_t id, double x, double y, double z) {
 
 void setScale(std::int64_t id, double x, double y, double z) {
 #ifdef _WIN32
-    if (id == 1) state().cube.scale = XMFLOAT3(static_cast<float>(x), static_cast<float>(y), static_cast<float>(z));
+    const auto found = state().models.find(id);
+    if (found != state().models.end()) found->second.scale = XMFLOAT3(static_cast<float>(x), static_cast<float>(y), static_cast<float>(z));
 #else
     (void)id; (void)x; (void)y; (void)z;
 #endif
@@ -428,9 +510,8 @@ void setScale(std::int64_t id, double x, double y, double z) {
 
 void setMaterialColor(std::int64_t id, std::int64_t r, std::int64_t g, std::int64_t b) {
 #ifdef _WIN32
-    if (id == 1) {
-        state().cube.color = XMFLOAT4(static_cast<float>(r) / 255.0f, static_cast<float>(g) / 255.0f, static_cast<float>(b) / 255.0f, 1.0f);
-    }
+    const auto found = state().models.find(id);
+    if (found != state().models.end()) found->second.color = XMFLOAT4(static_cast<float>(r) / 255.0f, static_cast<float>(g) / 255.0f, static_cast<float>(b) / 255.0f, 1.0f);
 #else
     (void)id; (void)r; (void)g; (void)b;
 #endif
@@ -451,45 +532,44 @@ void render() {
     if (!s.device || !s.context || !s.swapChain || s.closeRequested) {
         return;
     }
-    if (!s.cubeCreated) {
-        createCube(1.0);
-    }
-
     const float clearColor[4] = {0.04f, 0.05f, 0.07f, 1.0f};
     s.context->OMSetRenderTargets(1, s.renderTarget.GetAddressOf(), s.depthView.Get());
     s.context->ClearRenderTargetView(s.renderTarget.Get(), clearColor);
     s.context->ClearDepthStencilView(s.depthView.Get(), D3D11_CLEAR_DEPTH | D3D11_CLEAR_STENCIL, 1.0f, 0);
 
-    UINT stride = sizeof(Vertex);
-    UINT offset = 0;
     s.context->IASetInputLayout(s.inputLayout.Get());
     s.context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-    s.context->IASetVertexBuffers(0, 1, s.vertexBuffer.GetAddressOf(), &stride, &offset);
-    s.context->IASetIndexBuffer(s.indexBuffer.Get(), DXGI_FORMAT_R16_UINT, 0);
     s.context->VSSetShader(s.vertexShader.Get(), nullptr, 0);
     s.context->PSSetShader(s.pixelShader.Get(), nullptr, 0);
 
-    const auto& cube = s.cube;
-    XMMATRIX world =
-        XMMatrixScaling(cube.scale.x, cube.scale.y, cube.scale.z) *
-        XMMatrixRotationRollPitchYaw(cube.rotation.x, cube.rotation.y, cube.rotation.z) *
-        XMMatrixTranslation(cube.position.x, cube.position.y, cube.position.z);
     XMMATRIX view = XMMatrixLookAtLH(XMVectorSet(0.0f, 0.0f, -4.5f, 1.0f), XMVectorZero(), XMVectorSet(0.0f, 1.0f, 0.0f, 0.0f));
     XMMATRIX projection = XMMatrixPerspectiveFovLH(XMConvertToRadians(static_cast<float>(s.fovDegrees)),
                                                    static_cast<float>(s.width) / static_cast<float>(s.height), 0.1f, 100.0f);
-
-    Constants constants{};
-    constants.worldViewProjection = XMMatrixTranspose(world * view * projection);
-    constants.world = XMMatrixTranspose(world);
-    constants.color = cube.color;
-    constants.lightDirection = XMFLOAT4(s.lightDirection.x, s.lightDirection.y, s.lightDirection.z, 0.0f);
-    s.context->UpdateSubresource(s.constantBuffer.Get(), 0, nullptr, &constants, 0, 0);
     s.context->VSSetConstantBuffers(0, 1, s.constantBuffer.GetAddressOf());
     s.context->PSSetConstantBuffers(0, 1, s.constantBuffer.GetAddressOf());
-
-    s.context->DrawIndexed(s.indexCount, 0, 0);
+    for (const auto& [id, model] : s.models) {
+        (void)id;
+        auto mesh = s.meshes.find(model.meshId);
+        if (mesh == s.meshes.end() || !uploadMesh(mesh->second)) continue;
+        UINT stride = sizeof(Vertex);
+        UINT offset = 0;
+        s.context->IASetVertexBuffers(0, 1, mesh->second.vertexBuffer.GetAddressOf(), &stride, &offset);
+        s.context->IASetIndexBuffer(mesh->second.indexBuffer.Get(), DXGI_FORMAT_R32_UINT, 0);
+        XMMATRIX world =
+            XMMatrixScaling(model.scale.x, model.scale.y, model.scale.z) *
+            XMMatrixRotationRollPitchYaw(model.rotation.x, model.rotation.y, model.rotation.z) *
+            XMMatrixTranslation(model.position.x, model.position.y, model.position.z);
+        Constants constants{};
+        constants.worldViewProjection = XMMatrixTranspose(world * view * projection);
+        constants.world = XMMatrixTranspose(world);
+        constants.color = model.color;
+        constants.lightDirection = XMFLOAT4(s.lightDirection.x, s.lightDirection.y, s.lightDirection.z, 0.0f);
+        s.context->UpdateSubresource(s.constantBuffer.Get(), 0, nullptr, &constants, 0, 0);
+        s.context->DrawIndexed(mesh->second.indexCount, 0, 0);
+    }
     s.swapChain->Present(1, 0);
     updateDelta();
+    engine::updateFrame(s.hwnd);
 #endif
 }
 
@@ -515,6 +595,9 @@ void close() {
 #ifdef _WIN32
     auto& s = state();
     releaseResources();
+    s.models.clear();
+    s.meshes.clear();
+    s.meshCache.clear();
     if (s.hwnd) {
         HWND hwnd = s.hwnd;
         s.hwnd = nullptr;
@@ -525,44 +608,19 @@ void close() {
 }
 
 bool keyDown(const std::string& key) {
-#ifdef _WIN32
-    pumpMessages();
-    const int code = keyCode(key);
-    return code != 0 && (GetAsyncKeyState(code) & 0x8000) != 0;
-#else
-    (void)key;
-    return false;
-#endif
+    return engine::keyDown(key);
 }
 
 double mouseX() {
-#ifdef _WIN32
-    POINT point{};
-    if (state().hwnd && GetCursorPos(&point)) {
-        ScreenToClient(state().hwnd, &point);
-        return static_cast<double>(point.x);
-    }
-#endif
-    return 0.0;
+    return engine::mousePosition().first;
 }
 
 double mouseY() {
-#ifdef _WIN32
-    POINT point{};
-    if (state().hwnd && GetCursorPos(&point)) {
-        ScreenToClient(state().hwnd, &point);
-        return static_cast<double>(point.y);
-    }
-#endif
-    return 0.0;
+    return engine::mousePosition().second;
 }
 
 double deltaTime() {
-#ifdef _WIN32
-    return state().delta;
-#else
-    return 0.0;
-#endif
+    return engine::deltaTime();
 }
 
 } // namespace snake::render3d

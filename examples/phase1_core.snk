@@ -1,0 +1,28 @@
+~~ Snake Phase 1: mature core-language features
+
+enum Difficulty then:
+    Easy
+    Normal
+    Hard
+
+const GAME_NAME = str("Snake Quest")
+
+player = object()
+player.name = str("Nova")
+player.hp = int(100)
+player.position = object()
+player.position.x = float(10.0)
+player.position.y = float(20.0)
+
+player.hp -= 25
+chosen = Difficulty.Normal
+
+scores = list(int(10), int(20), int(30))
+total = int()
+for score in scores then:
+    total += score
+
+console.print(GAME_NAME)
+console.print(player.name ++ " has " ++ player.hp ++ " health.")
+console.print("Total score: " ++ total)
+console.print("Difficulty: " ++ chosen)

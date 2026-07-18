@@ -1,0 +1,6 @@
+sound = audio.load_sound(str("assets/chime.wav"))
+audio.set_volume(sound, float(0.7))
+audio.play(sound)
+time.wait(float(0.25))
+audio.stop(sound)
+console.print(str("Played cached PCM WAV sound."))

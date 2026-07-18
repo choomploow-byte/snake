@@ -1,0 +1,3 @@
+url = args.get(int(0), fallback = str("http://127.0.0.1:8765/"))
+response = net.http.get(url, dict(), int(10000))
+assert(response.status == int(200))

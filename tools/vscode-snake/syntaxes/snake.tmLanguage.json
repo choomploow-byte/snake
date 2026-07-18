@@ -11,6 +11,7 @@
     { "include": "#types" },
     { "include": "#builtins" },
     { "include": "#operators" },
+    { "include": "#enumDecl" },
     { "include": "#functionDecl" },
     { "include": "#functionCall" }
   ],
@@ -54,7 +55,7 @@
       "patterns": [
         {
           "name": "keyword.control.snake",
-          "match": "\\b(if|then|else|while|break|continue|fn|return)\\b"
+          "match": "\\b(if|then|else|while|for|in|break|continue|fn|return|enum|const|try|catch)\\b"
         },
         {
           "name": "keyword.operator.logical.snake",
@@ -78,7 +79,7 @@
       "patterns": [
         {
           "name": "support.type.snake",
-          "match": "\\b(bool|int|float|str|list|object|void|none)\\b"
+          "match": "\\b(bool|int|float|str|list|dict|tuple|object|error|void|none)\\b"
         }
       ]
     },
@@ -86,11 +87,11 @@
       "patterns": [
         {
           "name": "support.namespace.snake",
-          "match": "\\b(console|cpu|math|file|time|system|input|audio|render2d|render3d)\\b"
+          "match": "\\b(console|cpu|math|file|time|system|input|audio|render2d|render3d|json|net|task|args|env|assert|Key|MouseButton|GamepadButton)\\b"
         },
         {
           "name": "support.function.builtin.snake",
-          "match": "\\b(combine|lf)\\b"
+          "match": "\\b(combine|lf|assert|fail)\\b"
         }
       ]
     },
@@ -98,7 +99,19 @@
       "patterns": [
         {
           "name": "keyword.operator.snake",
-          "match": "(\\+\\+|==|!=|<=|>=|->|[+\\-*/%=<>])"
+          "match": "(\\+=|-=|\\*=|/=|%=|\\+\\+|==|!=|<=|>=|->|[+\\-*/%=<>])"
+        }
+      ]
+    },
+    "enumDecl": {
+      "patterns": [
+        {
+          "name": "entity.name.type.enum.snake",
+          "match": "(?<=\\benum\\s)[A-Za-z_][A-Za-z0-9_]*"
+        },
+        {
+          "name": "variable.other.constant.snake",
+          "match": "(?<=\\bconst\\s)[A-Za-z_][A-Za-z0-9_]*"
         }
       ]
     },

@@ -1,0 +1,9 @@
+fn check_username(username: str) -> bool then:
+    return str.len(username) > int(3)
+
+name = console.input(
+    "Username: ",
+    lf(str, check_username, fallback = str("guest"))
+)
+
+console.print("Welcome, " ++ name)

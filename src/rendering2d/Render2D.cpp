@@ -1,12 +1,20 @@
 #include "rendering2d/Render2D.h"
 
+#include "engine/FrameRuntime.h"
+
 #include <chrono>
 #include <cmath>
 #include <map>
+#include <memory>
 #include <stdexcept>
+#include <unordered_map>
 
 #ifdef _WIN32
 #include <windows.h>
+#include <objbase.h>
+#include <objidl.h>
+#include <propidl.h>
+#include <gdiplus.h>
 #endif
 
 namespace snake::render2d {
@@ -24,8 +32,17 @@ struct State {
     int height = 0;
     bool closeRequested = false;
     bool classRegistered = false;
-    std::map<std::int64_t, HBITMAP> images;
+    ULONG_PTR gdiplusToken = 0;
+    std::map<std::int64_t, std::unique_ptr<Gdiplus::Bitmap>> images;
+    std::unordered_map<std::string, std::int64_t> imageCache;
+    struct FontResource {
+        std::unique_ptr<Gdiplus::PrivateFontCollection> collection;
+        float pixelSize = 16.0f;
+    };
+    std::map<std::int64_t, FontResource> fonts;
+    std::unordered_map<std::string, std::int64_t> fontCache;
     std::int64_t nextImageId = 1;
+    std::int64_t nextFontId = 1;
     std::chrono::steady_clock::time_point lastFrame = std::chrono::steady_clock::now();
     double delta = 0.0;
 };
@@ -33,6 +50,13 @@ struct State {
 State& state() {
     static State s;
     return s;
+}
+
+bool ensureGdiplus() {
+    auto& s = state();
+    if (s.gdiplusToken != 0) return true;
+    Gdiplus::GdiplusStartupInput input;
+    return Gdiplus::GdiplusStartup(&s.gdiplusToken, &input, nullptr) == Gdiplus::Ok;
 }
 
 std::wstring widen(const std::string& value) {
@@ -57,6 +81,9 @@ COLORREF color(std::int64_t r, std::int64_t g, std::int64_t b) {
 
 LRESULT CALLBACK windowProc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam) {
     switch (message) {
+    case WM_MOUSEWHEEL:
+        engine::recordMouseWheel(static_cast<double>(GET_WHEEL_DELTA_WPARAM(wparam)) / WHEEL_DELTA);
+        return 0;
     case WM_CLOSE:
         state().closeRequested = true;
         DestroyWindow(hwnd);
@@ -177,6 +204,7 @@ bool open(std::int64_t width, std::int64_t height, const std::string& title) {
     present();
     s.lastFrame = std::chrono::steady_clock::now();
     s.delta = 0.0;
+    engine::resetFrameState(s.hwnd);
     return true;
 #else
     (void)width; (void)height; (void)title;
@@ -302,14 +330,23 @@ void text(double x, double y, const std::string& value, std::int64_t r, std::int
 }
 
 std::int64_t loadImage(const std::string& path) {
+    return loadTexture(path);
+}
+
+std::int64_t loadTexture(const std::string& path) {
 #ifdef _WIN32
-    HBITMAP bitmap = static_cast<HBITMAP>(LoadImageW(nullptr, widen(path).c_str(), IMAGE_BITMAP, 0, 0, LR_LOADFROMFILE));
-    if (!bitmap) {
-        return 0;
-    }
     auto& s = state();
+    const auto cached = s.imageCache.find(path);
+    if (cached != s.imageCache.end()) return cached->second;
+    if (!ensureGdiplus()) return 0;
+    Gdiplus::Bitmap source(widen(path).c_str());
+    if (source.GetLastStatus() != Gdiplus::Ok || source.GetWidth() == 0 || source.GetHeight() == 0) return 0;
+    auto bitmap = std::make_unique<Gdiplus::Bitmap>(source.GetWidth(), source.GetHeight(), PixelFormat32bppARGB);
+    Gdiplus::Graphics copy(bitmap.get());
+    if (copy.DrawImage(&source, 0, 0, source.GetWidth(), source.GetHeight()) != Gdiplus::Ok) return 0;
     const std::int64_t id = s.nextImageId++;
-    s.images[id] = bitmap;
+    s.images[id] = std::move(bitmap);
+    s.imageCache[path] = id;
     return id;
 #else
     (void)path;
@@ -318,20 +355,113 @@ std::int64_t loadImage(const std::string& path) {
 }
 
 void drawImage(std::int64_t imageId, double x, double y) {
+    drawSprite(imageId, x, y);
+}
+
+void drawSprite(std::int64_t textureId, double x, double y, const SpriteOptions& options) {
 #ifdef _WIN32
     auto& s = state();
     ensureBackBuffer();
-    const auto found = s.images.find(imageId);
+    const auto found = s.images.find(textureId);
     if (!s.backDc || found == s.images.end()) return;
-    BITMAP bitmap{};
-    GetObject(found->second, sizeof(bitmap), &bitmap);
-    HDC imageDc = CreateCompatibleDC(s.backDc);
-    HGDIOBJ old = SelectObject(imageDc, found->second);
-    BitBlt(s.backDc, static_cast<int>(std::round(x)), static_cast<int>(std::round(y)), bitmap.bmWidth, bitmap.bmHeight, imageDc, 0, 0, SRCCOPY);
-    SelectObject(imageDc, old);
-    DeleteDC(imageDc);
+    auto& bitmap = *found->second;
+    const double sourceWidth = options.sourceWidth > 0.0 ? options.sourceWidth : static_cast<double>(bitmap.GetWidth());
+    const double sourceHeight = options.sourceHeight > 0.0 ? options.sourceHeight : static_cast<double>(bitmap.GetHeight());
+    const double width = options.width > 0.0 ? options.width : sourceWidth;
+    const double height = options.height > 0.0 ? options.height : sourceHeight;
+
+    Gdiplus::Graphics graphics(s.backDc);
+    graphics.SetInterpolationMode(Gdiplus::InterpolationModeHighQualityBicubic);
+    const auto saved = graphics.Save();
+    graphics.TranslateTransform(static_cast<Gdiplus::REAL>(x), static_cast<Gdiplus::REAL>(y));
+    if (options.rotationDegrees != 0.0) {
+        graphics.RotateTransform(static_cast<Gdiplus::REAL>(options.rotationDegrees));
+    }
+    graphics.TranslateTransform(static_cast<Gdiplus::REAL>(-options.originX), static_cast<Gdiplus::REAL>(-options.originY));
+
+    const float red = static_cast<float>(options.tintR) / 255.0f;
+    const float green = static_cast<float>(options.tintG) / 255.0f;
+    const float blue = static_cast<float>(options.tintB) / 255.0f;
+    const float alpha = static_cast<float>(options.tintA) / 255.0f;
+    Gdiplus::ColorMatrix matrix = {
+        red, 0, 0, 0, 0,
+        0, green, 0, 0, 0,
+        0, 0, blue, 0, 0,
+        0, 0, 0, alpha, 0,
+        0, 0, 0, 0, 1,
+    };
+    Gdiplus::ImageAttributes attributes;
+    attributes.SetColorMatrix(&matrix);
+    const Gdiplus::RectF destination(0.0f, 0.0f, static_cast<Gdiplus::REAL>(width), static_cast<Gdiplus::REAL>(height));
+    graphics.DrawImage(&bitmap, destination,
+                       static_cast<Gdiplus::REAL>(options.sourceX), static_cast<Gdiplus::REAL>(options.sourceY),
+                       static_cast<Gdiplus::REAL>(sourceWidth), static_cast<Gdiplus::REAL>(sourceHeight),
+                       Gdiplus::UnitPixel, &attributes);
+    graphics.Restore(saved);
 #else
-    (void)imageId; (void)x; (void)y;
+    (void)textureId; (void)x; (void)y; (void)options;
+#endif
+}
+
+std::int64_t loadFont(const std::string& path, std::int64_t pixelSize) {
+#ifdef _WIN32
+    if (pixelSize <= 0 || !ensureGdiplus()) return 0;
+    auto& s = state();
+    const std::string key = path + ":" + std::to_string(pixelSize);
+    const auto cached = s.fontCache.find(key);
+    if (cached != s.fontCache.end()) return cached->second;
+    auto collection = std::make_unique<Gdiplus::PrivateFontCollection>();
+    if (collection->AddFontFile(widen(path).c_str()) != Gdiplus::Ok || collection->GetFamilyCount() < 1) return 0;
+    const std::int64_t id = s.nextFontId++;
+    s.fonts.emplace(id, State::FontResource{std::move(collection), static_cast<float>(pixelSize)});
+    s.fontCache[key] = id;
+    return id;
+#else
+    (void)path; (void)pixelSize;
+    return 0;
+#endif
+}
+
+void drawText(std::int64_t fontId, const std::string& value, double x, double y,
+              std::int64_t r, std::int64_t g, std::int64_t b, std::int64_t a) {
+#ifdef _WIN32
+    auto& s = state();
+    ensureBackBuffer();
+    const auto found = s.fonts.find(fontId);
+    if (!s.backDc || found == s.fonts.end()) return;
+    Gdiplus::FontFamily family;
+    int count = 0;
+    if (found->second.collection->GetFamilies(1, &family, &count) != Gdiplus::Ok || count == 0) return;
+    Gdiplus::Font font(&family, found->second.pixelSize, Gdiplus::FontStyleRegular, Gdiplus::UnitPixel);
+    Gdiplus::Graphics graphics(s.backDc);
+    graphics.SetTextRenderingHint(Gdiplus::TextRenderingHintAntiAliasGridFit);
+    Gdiplus::SolidBrush brush(Gdiplus::Color(static_cast<BYTE>(a), static_cast<BYTE>(r), static_cast<BYTE>(g), static_cast<BYTE>(b)));
+    const auto wide = widen(value);
+    graphics.DrawString(wide.c_str(), static_cast<INT>(wide.size()), &font,
+                        Gdiplus::PointF(static_cast<Gdiplus::REAL>(x), static_cast<Gdiplus::REAL>(y)), &brush);
+#else
+    (void)fontId; (void)value; (void)x; (void)y; (void)r; (void)g; (void)b; (void)a;
+#endif
+}
+
+std::pair<double, double> measureText(std::int64_t fontId, const std::string& value) {
+#ifdef _WIN32
+    auto& s = state();
+    const auto found = s.fonts.find(fontId);
+    if (found == s.fonts.end()) return {0.0, 0.0};
+    Gdiplus::FontFamily family;
+    int count = 0;
+    if (found->second.collection->GetFamilies(1, &family, &count) != Gdiplus::Ok || count == 0) return {0.0, 0.0};
+    Gdiplus::Font font(&family, found->second.pixelSize, Gdiplus::FontStyleRegular, Gdiplus::UnitPixel);
+    Gdiplus::Bitmap surface(1, 1, PixelFormat32bppARGB);
+    Gdiplus::Graphics graphics(&surface);
+    const auto wide = widen(value);
+    Gdiplus::RectF bounds;
+    graphics.MeasureString(wide.c_str(), static_cast<INT>(wide.size()), &font, Gdiplus::PointF(0.0f, 0.0f), &bounds);
+    return {static_cast<double>(bounds.Width), static_cast<double>(bounds.Height)};
+#else
+    (void)fontId; (void)value;
+    return {0.0, 0.0};
 #endif
 }
 
@@ -344,6 +474,7 @@ void present() {
         BitBlt(s.windowDc, 0, 0, s.width, s.height, s.backDc, 0, 0, SRCCOPY);
     }
     updateDelta();
+    engine::updateFrame(s.hwnd);
 #endif
 }
 
@@ -368,11 +499,10 @@ bool closeRequested() {
 void close() {
 #ifdef _WIN32
     auto& s = state();
-    for (auto& [id, bitmap] : s.images) {
-        (void)id;
-        DeleteObject(bitmap);
-    }
     s.images.clear();
+    s.imageCache.clear();
+    s.fonts.clear();
+    s.fontCache.clear();
     releaseBackBuffer();
     if (s.hwnd) {
         HWND hwnd = s.hwnd;
@@ -384,56 +514,26 @@ void close() {
 }
 
 bool keyDown(const std::string& key) {
-#ifdef _WIN32
-    pumpMessages();
-    const int code = keyCode(key);
-    return code != 0 && (GetAsyncKeyState(code) & 0x8000) != 0;
-#else
-    (void)key;
-    return false;
-#endif
+    return engine::keyDown(key);
 }
 
 double mouseX() {
-#ifdef _WIN32
-    POINT point{};
-    if (state().hwnd && GetCursorPos(&point)) {
-        ScreenToClient(state().hwnd, &point);
-        return static_cast<double>(point.x);
-    }
-#endif
-    return 0.0;
+    return engine::mousePosition().first;
 }
 
 double mouseY() {
-#ifdef _WIN32
-    POINT point{};
-    if (state().hwnd && GetCursorPos(&point)) {
-        ScreenToClient(state().hwnd, &point);
-        return static_cast<double>(point.y);
-    }
-#endif
-    return 0.0;
+    return engine::mousePosition().second;
 }
 
 bool mouseDown(std::int64_t button) {
-#ifdef _WIN32
-    int code = VK_LBUTTON;
-    if (button == 1) code = VK_RBUTTON;
-    if (button == 2) code = VK_MBUTTON;
-    return (GetAsyncKeyState(code) & 0x8000) != 0;
-#else
-    (void)button;
+    if (button == 0) return engine::mouseDown("Left");
+    if (button == 1) return engine::mouseDown("Right");
+    if (button == 2) return engine::mouseDown("Middle");
     return false;
-#endif
 }
 
 double deltaTime() {
-#ifdef _WIN32
-    return state().delta;
-#else
-    return 0.0;
-#endif
+    return engine::deltaTime();
 }
 
 } // namespace snake::render2d

@@ -1,0 +1,7 @@
+fn calculate(value: int) -> int then:
+    doubled = value * int(2)
+    result = doubled + int(1)
+    return result
+
+answer = calculate(int(5))
+console.print(answer)

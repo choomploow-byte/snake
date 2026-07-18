@@ -35,7 +35,7 @@ cmake --build build --config Release --target SnakeSetup
 Output:
 
 ```text
-build\Release\Snake-Setup-0.1.1-Windows-x64.exe
+build\Release\Snake-Setup-0.1.2-Windows-x64.exe
 ```
 
 The setup wizard embeds `build\installer\SnakeSetupPayload.zip`, installs per-user by default, adds Snake to the user PATH, registers `.snk`, creates Start menu shortcuts, and installs the VS Code extension when VS Code is available.

@@ -18,12 +18,13 @@ void Environment::popScope() {
     }
 }
 
-bool Environment::define(const std::string& name, Value value, SourceLocation location) {
+bool Environment::define(const std::string& name, Value value, SourceLocation location, bool isConstant) {
     auto& scope = scopes_.back();
     if (scope.contains(name)) {
         return false;
     }
-    scope.emplace(name, Variable{std::move(value), value.type, std::move(location)});
+    const ValueType declaredType = value.type;
+    scope.emplace(name, Variable{std::move(value), declaredType, std::move(location), isConstant});
     return true;
 }
 

@@ -16,28 +16,54 @@ enum class ValueType {
     Float,
     Str,
     List,
+    Dict,
+    Tuple,
     Object,
     Range,
-    LookingFor
+    LookingFor,
+    Enum,
+    Function,
+    Error
 };
 
 struct RangeValue {
-    std::int64_t start = 0;
-    std::int64_t end = 0;
+    double start = 0.0;
+    double end = 0.0;
+    bool integer = true;
 };
 
 struct LookingForValue {
     ValueType target = ValueType::None;
 };
 
+struct EnumValue {
+    std::string enumName;
+    std::string member;
+};
+
+struct FunctionValue {
+    std::string name;
+};
+
+struct ErrorValue {
+    std::string message;
+    std::string category;
+    std::string file;
+    std::int64_t line = 1;
+    std::int64_t column = 1;
+};
+
 struct Value;
 using ValueList = std::vector<Value>;
 using ValueObject = std::map<std::string, Value>;
+struct ValueDictionary;
+struct TupleValue;
 
 struct Value {
     using Storage = std::variant<std::monostate, bool, std::int64_t, double, std::string,
-                                 std::shared_ptr<ValueList>, std::shared_ptr<ValueObject>,
-                                 RangeValue, LookingForValue>;
+                                 std::shared_ptr<ValueList>, std::shared_ptr<ValueDictionary>,
+                                 std::shared_ptr<TupleValue>, std::shared_ptr<ValueObject>,
+                                 RangeValue, LookingForValue, EnumValue, FunctionValue, ErrorValue>;
 
     ValueType type = ValueType::None;
     Storage data;
@@ -48,14 +74,29 @@ struct Value {
     static Value floating(double value);
     static Value string(std::string value);
     static Value list(ValueList values);
+    static Value dictionary();
+    static Value tuple(ValueList values);
     static Value object(ValueObject values);
     static Value range(std::int64_t start, std::int64_t end);
+    static Value numericRange(double start, double end, bool integer);
     static Value lookingFor(ValueType target);
+    static Value enumeration(std::string enumName, std::string member);
+    static Value function(std::string name);
+    static Value error(std::string message, std::string category, std::string file,
+                       std::int64_t line, std::int64_t column);
 
     bool isNumeric() const;
     bool isTruthy() const;
     std::string typeName() const;
     std::string display() const;
+};
+
+struct ValueDictionary {
+    std::vector<std::pair<std::string, Value>> entries;
+};
+
+struct TupleValue {
+    ValueList values;
 };
 
 std::string typeName(ValueType type);
@@ -64,5 +105,7 @@ bool canAssign(ValueType existing, ValueType incoming);
 bool valuesEqual(const Value& left, const Value& right);
 double numericAsDouble(const Value& value);
 std::int64_t numericAsInt(const Value& value);
+bool valueReferencesObject(const Value& value, const ValueObject* target);
+bool valueReferencesDictionary(const Value& value, const ValueDictionary* target);
 
 } // namespace snake
