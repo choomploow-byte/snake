@@ -1,12 +1,39 @@
-client = discord.client(env.get(str("DISCORD_TOKEN"), fallback=str("")))
-router = discord.command_router(str("!"))
+token = env.get(str("DISCORD_TOKEN"), fallback = str(""))
+if token == str("") then:
+    fail(str("Set DISCORD_TOKEN before starting this bot."))
 
-fn ping_command(message: object, arguments: list) -> void then:
-    client.reply(message, str("Pong!"))
+bot = discord.client(token)
+commands = discord.command_router(str("!"))
 
-fn route_message(message: object) -> void then:
-    router.dispatch(message)
+fn ping_command(message: dict, arguments: list) -> void then:
+    bot.reply(message, str("Pong from Snake!"))
 
-router.add(str("ping"), ping_command)
-client.on_message_create(route_message)
-client.run()
+fn hello_command(message: dict, arguments: list) -> void then:
+    name = str("there")
+    for argument in arguments then:
+        name = argument
+        break
+    bot.reply(message, str("Hello, ") ++ name ++ str("!"))
+
+fn handle_message(message: dict) -> void then:
+    commands.dispatch(message)
+
+fn handle_interaction(interaction: dict) -> void then:
+    data = interaction.get(str("data"), fallback = dict())
+    command_name = data.get(str("name"), fallback = str(""))
+    if command_name == str("ping") then:
+        bot.respond(interaction, str("Pong from Snake!"))
+
+fn handle_ready(event: dict) -> void then:
+    console.print(str("Snake Discord bot is online."))
+
+commands.add(str("ping"), ping_command)
+commands.add(str("hello"), hello_command)
+
+bot.register_slash_command(str("ping"), str("Check whether the bot is online"), list())
+bot.on_ready(handle_ready)
+bot.on_message_create(handle_message)
+bot.on_interaction_create(handle_interaction)
+
+console.print(str("Connecting to Discord..."))
+bot.run()
