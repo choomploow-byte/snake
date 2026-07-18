@@ -2,12 +2,18 @@
 
 #include "audio/Audio.h"
 #include "diagnostics/Error.h"
+#include "discord/DiscordRuntime.h"
 #include "engine/FrameRuntime.h"
 #include "interpreter/Interpreter.h"
 #include "json/Json.h"
 #include "network/Network.h"
+#include "network/HttpRuntime.h"
+#include "network/WebSocketRuntime.h"
+#include "operations/OperationsRuntime.h"
 #include "rendering2d/Render2D.h"
 #include "rendering3d/Render3D.h"
+#include "server/HttpServerRuntime.h"
+#include "storage/StorageRuntime.h"
 
 #include <algorithm>
 #include <array>
@@ -58,6 +64,53 @@ static std::vector<std::string> utf8Codepoints(const std::string& text) {
         index += length;
     }
     return result;
+}
+
+static Value convertStructured(const Value& value, bool dictionariesToObjects,
+                               const SourceLocation& location) {
+    if (value.type == ValueType::List) {
+        ValueList converted;
+        const auto list = std::get<std::shared_ptr<ValueList>>(value.data);
+        converted.reserve(list->size());
+        for (const auto& item : *list) converted.push_back(convertStructured(item, dictionariesToObjects, location));
+        return Value::list(std::move(converted));
+    }
+    if (value.type == ValueType::Dict) {
+        const auto dictionary = std::get<std::shared_ptr<ValueDictionary>>(value.data);
+        if (dictionariesToObjects) {
+            ValueObject converted;
+            for (const auto& [key, item] : dictionary->entries) {
+                converted[key] = convertStructured(item, true, location);
+            }
+            return Value::object(std::move(converted));
+        }
+        Value converted = Value::dictionary();
+        auto output = std::get<std::shared_ptr<ValueDictionary>>(converted.data);
+        for (const auto& [key, item] : dictionary->entries) {
+            output->entries.emplace_back(key, convertStructured(item, false, location));
+        }
+        return converted;
+    }
+    if (value.type == ValueType::Object) {
+        const auto object = std::get<std::shared_ptr<ValueObject>>(value.data);
+        if (!dictionariesToObjects) {
+            Value converted = Value::dictionary();
+            auto output = std::get<std::shared_ptr<ValueDictionary>>(converted.data);
+            for (const auto& [key, item] : *object) {
+                output->entries.emplace_back(key, convertStructured(item, false, location));
+            }
+            return converted;
+        }
+        ValueObject converted;
+        for (const auto& [key, item] : *object) converted[key] = convertStructured(item, true, location);
+        return Value::object(std::move(converted));
+    }
+    if (value.type == ValueType::Tuple || value.type == ValueType::Function ||
+        value.type == ValueType::Native || value.type == ValueType::Error) {
+        throw SnakeError(ErrorKind::Type, location,
+                         "Structured conversion cannot represent " + value.typeName() + " values.");
+    }
+    return value;
 }
 
 static std::string joinStrings(const std::vector<std::string>& values, const std::string& separator) {
@@ -530,6 +583,20 @@ BuiltinRegistry::BuiltinRegistry() {
         const bool pretty = args.size() == 2 ? requireBool(args[1], location, "json.stringify pretty") : false;
         return Value::string(json::stringify(args[0], location, pretty));
     });
+    registerFunction("dict.from_object", [](Interpreter&, const std::vector<Value>& args, const SourceLocation& location) {
+        requireArity(args, 1, location, "dict.from_object");
+        if (args[0].type != ValueType::Object) {
+            throw SnakeError(ErrorKind::Type, location, "dict.from_object expected object.");
+        }
+        return convertStructured(args[0], false, location);
+    });
+    registerFunction("object.from_dict", [](Interpreter&, const std::vector<Value>& args, const SourceLocation& location) {
+        requireArity(args, 1, location, "object.from_dict");
+        if (args[0].type != ValueType::Dict) {
+            throw SnakeError(ErrorKind::Type, location, "object.from_dict expected dict.");
+        }
+        return convertStructured(args[0], true, location);
+    });
     registerFunction("net.http.get", [](Interpreter&, const std::vector<Value>& args, const SourceLocation& location) {
         requireArityRange(args, 1, 3, location, "net.http.get");
         network::HttpOptions options;
@@ -545,38 +612,229 @@ BuiltinRegistry::BuiltinRegistry() {
         return network::httpRequest("POST", requireString(args[0], location, "net.http.post url"),
                                     requireString(args[1], location, "net.http.post body"), options, location);
     });
-    registerFunction("net.http.start_get", [](Interpreter&, const std::vector<Value>& args, const SourceLocation& location) {
+    registerFunction("net.http.request", [](Interpreter&, const std::vector<Value>& args, const SourceLocation& location) {
+        requireArity(args, 2, location, "net.http.request");
+        return http_runtime::request(requireString(args[0], location, "net.http.request method"),
+                                     requireString(args[1], location, "net.http.request url"), location);
+    });
+    registerFunction("net.http.start_get", [](Interpreter& interpreter, const std::vector<Value>& args, const SourceLocation& location) {
         requireArityRange(args, 1, 3, location, "net.http.start_get");
-        network::HttpOptions options;
-        if (args.size() >= 2) options.headers = args[1];
-        if (args.size() == 3) options.timeoutMilliseconds = requireInt(args[2], location, "net.http.start_get timeout");
-        return Value::integer(network::startHttpRequest("GET", requireString(args[0], location, "net.http.start_get url"), "", options, location));
+        const Value headers = args.size() >= 2 ? args[1] : Value::dictionary();
+        const auto timeout = args.size() == 3 ? requireInt(args[2], location, "net.http.start_get timeout") : 10000;
+        return http_runtime::start("GET", requireString(args[0], location, "net.http.start_get url"),
+                                   "", headers, timeout, interpreter.testMode(), location);
     });
-    registerFunction("net.http.start_post", [](Interpreter&, const std::vector<Value>& args, const SourceLocation& location) {
+    registerFunction("net.http.start_post", [](Interpreter& interpreter, const std::vector<Value>& args, const SourceLocation& location) {
         requireArityRange(args, 2, 4, location, "net.http.start_post");
-        network::HttpOptions options;
-        if (args.size() >= 3) options.headers = args[2];
-        if (args.size() == 4) options.timeoutMilliseconds = requireInt(args[3], location, "net.http.start_post timeout");
-        return Value::integer(network::startHttpRequest("POST", requireString(args[0], location, "net.http.start_post url"),
-                                                        requireString(args[1], location, "net.http.start_post body"), options, location));
+        const Value headers = args.size() >= 3 ? args[2] : Value::dictionary();
+        const auto timeout = args.size() == 4 ? requireInt(args[3], location, "net.http.start_post timeout") : 10000;
+        return http_runtime::start("POST", requireString(args[0], location, "net.http.start_post url"),
+                                   requireString(args[1], location, "net.http.start_post body"), headers,
+                                   timeout, interpreter.testMode(), location);
     });
+    const auto registerBodylessStart = [this](const std::string& name, const std::string& method) {
+        registerFunction(name, [name, method](Interpreter& interpreter, const std::vector<Value>& args,
+                                              const SourceLocation& location) {
+            requireArityRange(args, 1, 3, location, name);
+            const Value headers = args.size() >= 2 ? args[1] : Value::dictionary();
+            const auto timeout = args.size() == 3 ? requireInt(args[2], location, name + " timeout") : 10000;
+            return http_runtime::start(method, requireString(args[0], location, name + " url"), "",
+                                       headers, timeout, interpreter.testMode(), location);
+        });
+    };
+    registerBodylessStart("net.http.start_put", "PUT");
+    registerBodylessStart("net.http.start_patch", "PATCH");
+    registerBodylessStart("net.http.start_delete", "DELETE");
     registerFunction("net.http.is_done", [](Interpreter&, const std::vector<Value>& args, const SourceLocation& location) {
         requireArity(args, 1, location, "net.http.is_done");
+        if (args[0].type == ValueType::Native) return Value::boolean(http_runtime::isDone(args[0], location));
         return Value::boolean(network::httpRequestDone(requireInt(args[0], location, "net.http.is_done handle"), location));
     });
     registerFunction("net.http.result", [](Interpreter&, const std::vector<Value>& args, const SourceLocation& location) {
         requireArity(args, 1, location, "net.http.result");
+        if (args[0].type == ValueType::Native) return http_runtime::result(args[0], location);
         return network::takeHttpResult(requireInt(args[0], location, "net.http.result handle"), location);
     });
     registerFunction("net.http.cancel", [](Interpreter&, const std::vector<Value>& args, const SourceLocation& location) {
         requireArity(args, 1, location, "net.http.cancel");
+        if (args[0].type == ValueType::Native) {
+            http_runtime::cancel(args[0], location);
+            return Value::none();
+        }
         network::cancelHttpRequest(requireInt(args[0], location, "net.http.cancel handle"), location);
         return Value::none();
+    });
+    registerFunction("net.http.mock", [](Interpreter& interpreter, const std::vector<Value>& args, const SourceLocation& location) {
+        requireArity(args, 2, location, "net.http.mock");
+        http_runtime::mock(requireString(args[0], location, "net.http.mock pattern"), args[1],
+                           interpreter.testMode(), location);
+        return Value::none();
+    });
+    registerFunction("net.http.start_get_stream", [](Interpreter& interpreter, const std::vector<Value>& args, const SourceLocation& location) {
+        requireArityRange(args, 1, 3, location, "net.http.start_get_stream");
+        const Value headers = args.size() >= 2 ? args[1] : Value::dictionary();
+        const auto timeout = args.size() == 3 ? requireInt(args[2], location, "net.http.start_get_stream timeout") : 10000;
+        return http_runtime::start("GET", requireString(args[0], location, "net.http.start_get_stream url"),
+                                   "", headers, timeout, interpreter.testMode(), location);
+    });
+    registerFunction("net.url.build", [](Interpreter&, const std::vector<Value>& args, const SourceLocation& location) {
+        requireArity(args, 3, location, "net.url.build");
+        return Value::string(http_runtime::buildUrl(requireString(args[0], location, "net.url.build base"),
+                                                    args[1], args[2], location));
+    });
+    registerFunction("sqlite.open", [](Interpreter& interpreter, const std::vector<Value>& args, const SourceLocation& location) {
+        requireArity(args, 1, location, "sqlite.open");
+        const auto path = requireString(args[0], location, "sqlite.open path");
+        return storage_runtime::openSqlite(interpreter.resolveDataPath(path, location), location);
+    });
+    registerFunction("storage.kv_open", [](Interpreter& interpreter, const std::vector<Value>& args, const SourceLocation& location) {
+        requireArity(args, 1, location, "storage.kv_open");
+        return storage_runtime::openKv(
+            interpreter.resolveDataPath(requireString(args[0], location, "storage.kv_open path"), location),
+            location);
+    });
+    registerFunction("storage.json_file", [](Interpreter& interpreter, const std::vector<Value>& args, const SourceLocation& location) {
+        requireArity(args, 1, location, "storage.json_file");
+        return storage_runtime::openJsonFile(
+            interpreter.resolveDataPath(requireString(args[0], location, "storage.json_file path"), location),
+            location);
+    });
+    registerFunction("cache.create", [](Interpreter&, const std::vector<Value>& args, const SourceLocation& location) {
+        requireArity(args, 2, location, "cache.create");
+        return storage_runtime::createCache(requireInt(args[0], location, "cache.create max entries"),
+                                            requireNumber(args[1], location, "cache.create TTL"), location);
+    });
+    registerFunction("discord.client", [](Interpreter&, const std::vector<Value>& args, const SourceLocation& location) {
+        requireArity(args, 1, location, "discord.client");
+        return discord_runtime::client(requireString(args[0], location, "discord.client token"), location);
+    });
+    registerFunction("discord.mock_client", [](Interpreter&, const std::vector<Value>& args, const SourceLocation& location) {
+        requireArity(args, 0, location, "discord.mock_client");
+        return discord_runtime::mockClient(location);
+    });
+    registerFunction("discord.command_router", [](Interpreter&, const std::vector<Value>& args, const SourceLocation& location) {
+        requireArity(args, 1, location, "discord.command_router");
+        return discord_runtime::commandRouter(requireString(args[0], location, "discord.command_router prefix"), location);
+    });
+    registerFunction("discord.guild_config", [](Interpreter&, const std::vector<Value>& args, const SourceLocation& location) {
+        requireArity(args, 1, location, "discord.guild_config");
+        return discord_runtime::guildConfig(args[0], location);
+    });
+    registerFunction("discord.webhook.send", [](Interpreter& interpreter, const std::vector<Value>& args, const SourceLocation& location) {
+        requireArity(args, 2, location, "discord.webhook.send");
+        return discord_runtime::sendWebhook(interpreter,
+                                            requireString(args[0], location, "discord.webhook.send URL"),
+                                            args[1], location);
+    });
+    registerFunction("discord.verify_interaction", [](Interpreter&, const std::vector<Value>& args, const SourceLocation& location) {
+        requireArity(args, 2, location, "discord.verify_interaction");
+        return Value::boolean(discord_runtime::verifyInteraction(
+            args[0], requireString(args[1], location, "discord.verify_interaction public key"), location));
+    });
+    const auto registerInterpreterSpecial = [this](const std::string& name) {
+        registerFunction(name, [name](Interpreter&, const std::vector<Value>&,
+                                      const SourceLocation& location) -> Value {
+            throw SnakeError(ErrorKind::Internal, location,
+                             name + " should have been handled by the interpreter.");
+        });
+    };
+    registerInterpreterSpecial("config.load");
+    registerInterpreterSpecial("runtime.on_shutdown");
+    registerInterpreterSpecial("runtime.shutdown");
+    registerInterpreterSpecial("process.on_signal");
+    registerInterpreterSpecial("health.set_check");
+    registerInterpreterSpecial("health.status");
+    registerInterpreterSpecial("events.on");
+    registerInterpreterSpecial("events.emit");
+    registerInterpreterSpecial("scheduler.every");
+    registerInterpreterSpecial("scheduler.cron");
+    registerInterpreterSpecial("scheduler.cancel");
+    registerInterpreterSpecial("scheduler.clear");
+    registerFunction("log.set_level", [](Interpreter&, const std::vector<Value>& args, const SourceLocation& location) {
+        requireArity(args, 1, location, "log.set_level");
+        operations::setLogLevel(requireString(args[0], location, "log.set_level level"), location);
+        return Value::none();
+    });
+    registerFunction("log.set_format", [](Interpreter&, const std::vector<Value>& args, const SourceLocation& location) {
+        requireArity(args, 1, location, "log.set_format");
+        operations::setLogFormat(requireString(args[0], location, "log.set_format format"), location);
+        return Value::none();
+    });
+    const auto registerLogger = [this](const std::string& name, const std::string& level) {
+        registerFunction(name, [name, level](Interpreter& interpreter, const std::vector<Value>& args,
+                                             const SourceLocation& location) {
+            requireArityRange(args, 1, 2, location, name);
+            operations::writeLog(interpreter.output(), interpreter.errors(), level,
+                                 requireString(args[0], location, name + " message"),
+                                 args.size() == 2 ? args[1] : Value::dictionary(), location);
+            return Value::none();
+        });
+    };
+    registerLogger("log.debug", "debug");
+    registerLogger("log.info", "info");
+    registerLogger("log.warn", "warn");
+    registerLogger("log.error", "error");
+    registerFunction("metrics.increment", [](Interpreter&, const std::vector<Value>& args, const SourceLocation& location) {
+        requireArityRange(args, 1, 2, location, "metrics.increment");
+        operations::incrementMetric(requireString(args[0], location, "metrics.increment name"),
+                                    args.size() == 2 ? requireNumber(args[1], location, "metrics.increment amount") : 1.0,
+                                    location);
+        return Value::none();
+    });
+    registerFunction("metrics.gauge", [](Interpreter&, const std::vector<Value>& args, const SourceLocation& location) {
+        requireArity(args, 2, location, "metrics.gauge");
+        operations::gaugeMetric(requireString(args[0], location, "metrics.gauge name"),
+                                requireNumber(args[1], location, "metrics.gauge value"), location);
+        return Value::none();
+    });
+    registerFunction("metrics.snapshot", [](Interpreter&, const std::vector<Value>& args, const SourceLocation& location) {
+        requireArity(args, 0, location, "metrics.snapshot");
+        return operations::metricsSnapshot();
+    });
+    registerFunction("process.pid", [](Interpreter&, const std::vector<Value>& args, const SourceLocation& location) {
+        requireArity(args, 0, location, "process.pid");
+#ifdef _WIN32
+        return Value::integer(static_cast<std::int64_t>(GetCurrentProcessId()));
+#else
+        return Value::integer(0);
+#endif
+    });
+    registerFunction("process.uptime", [](Interpreter&, const std::vector<Value>& args, const SourceLocation& location) {
+        requireArity(args, 0, location, "process.uptime");
+        static const auto started = std::chrono::steady_clock::now();
+        return Value::floating(std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count());
+    });
+    registerFunction("http_server.create", [](Interpreter&, const std::vector<Value>& args, const SourceLocation& location) {
+        requireArity(args, 0, location, "http_server.create");
+        return server_runtime::create(location);
+    });
+    registerFunction("http_server.response", [](Interpreter&, const std::vector<Value>& args, const SourceLocation& location) {
+        requireArity(args, 0, location, "http_server.response");
+        return server_runtime::textResponse(200, "", location);
+    });
+    registerFunction("http_server.text_response", [](Interpreter&, const std::vector<Value>& args, const SourceLocation& location) {
+        requireArity(args, 2, location, "http_server.text_response");
+        return server_runtime::textResponse(requireInt(args[0], location, "response status"),
+                                            requireString(args[1], location, "response text"), location);
+    });
+    registerFunction("http_server.json_response", [](Interpreter&, const std::vector<Value>& args, const SourceLocation& location) {
+        requireArity(args, 2, location, "http_server.json_response");
+        return server_runtime::jsonResponse(requireInt(args[0], location, "response status"), args[1], location);
+    });
+    registerFunction("http_server.stream_response", [](Interpreter&, const std::vector<Value>& args, const SourceLocation& location) {
+        requireArity(args, 1, location, "http_server.stream_response");
+        return server_runtime::streamResponse(requireInt(args[0], location, "response status"), location);
     });
     registerFunction("net.websocket.connect", [](Interpreter&, const std::vector<Value>& args, const SourceLocation& location) {
         requireArityRange(args, 1, 2, location, "net.websocket.connect");
         const auto timeout = args.size() == 2 ? requireInt(args[1], location, "net.websocket.connect timeout") : 10000;
         return Value::integer(network::websocketConnect(requireString(args[0], location, "net.websocket.connect url"), timeout, location));
+    });
+    registerFunction("net.websocket.start_connect", [](Interpreter&, const std::vector<Value>& args, const SourceLocation& location) {
+        requireArityRange(args, 1, 2, location, "net.websocket.start_connect");
+        const auto timeout = args.size() == 2 ? requireInt(args[1], location, "net.websocket.start_connect timeout") : 10000;
+        return websocket_runtime::startConnect(requireString(args[0], location, "net.websocket.start_connect url"),
+                                               timeout, location);
     });
     registerFunction("net.websocket.is_open", [](Interpreter&, const std::vector<Value>& args, const SourceLocation& location) {
         requireArity(args, 1, location, "net.websocket.is_open");

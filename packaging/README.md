@@ -35,8 +35,23 @@ cmake --build build --config Release --target SnakeSetup
 Output:
 
 ```text
-build\Release\Snake-Setup-0.1.2-Windows-x64.exe
+build\Release\Snake-Setup-0.1.3-Windows-x64.exe
 ```
+
+For local Smart App Control testing, create and trust a current-user development
+certificate, then sign the payload executables before packaging and the wizard
+after packaging:
+
+```powershell
+.\packaging\sign-windows.ps1 -CreateDevelopmentCertificate -Files .\build\Release\SNK.exe,.\build\Release\SnakeIDE.exe
+cmake --build build --config Release --target SnakeSetup
+.\packaging\sign-windows.ps1 -Files .\build\Release\Snake-Setup-0.1.3-Windows-x64.exe
+.\build\Release\Snake-Setup-0.1.3-Windows-x64.exe --verify-payload
+```
+
+The development certificate is trusted only for the current Windows user and
+must not be presented as public-release trust. Public distribution requires a
+certificate rooted in a trust program accepted by Windows Smart App Control.
 
 The setup wizard embeds `build\installer\SnakeSetupPayload.zip`, installs per-user by default, adds Snake to the user PATH, registers `.snk`, creates Start menu shortcuts, and installs the VS Code extension when VS Code is available.
 

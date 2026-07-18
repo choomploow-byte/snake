@@ -74,8 +74,9 @@ std::string narrow(const std::wstring& text) {
 
 [[noreturn]] void networkFailure(const SourceLocation& location, const std::string& action,
                                  DWORD code = GetLastError()) {
+    const std::string category = code == ERROR_WINHTTP_TIMEOUT ? "timeout" : "network";
     throw SnakeError(ErrorKind::Network, location,
-                     action + " failed (Windows error " + std::to_string(code) + ").");
+                     action + " failed (Windows error " + std::to_string(code) + ").", category);
 }
 
 ParsedUrl parseUrl(const std::string& url, bool websocket, const SourceLocation& location) {
@@ -274,8 +275,10 @@ WebSocketConnection& requireSocket(std::int64_t handle, const SourceLocation& lo
 
 Value httpRequest(const std::string& method, const std::string& url, const std::string& body,
                   const HttpOptions& options, const SourceLocation& location) {
-    if (method != "GET" && method != "POST") {
-        throw SnakeError(ErrorKind::Network, location, "HTTP method must be GET or POST.");
+    if (method != "GET" && method != "POST" && method != "PUT" &&
+        method != "PATCH" && method != "DELETE") {
+        throw SnakeError(ErrorKind::Network, location,
+                         "HTTP method must be GET, POST, PUT, PATCH, or DELETE.");
     }
     const ParsedUrl parsed = parseUrl(url, false, location);
     const DWORD timeout = checkedTimeout(options.timeoutMilliseconds, location);
@@ -283,7 +286,7 @@ Value httpRequest(const std::string& method, const std::string& url, const std::
     const auto checkDeadline = [&]() {
         if (std::chrono::steady_clock::now() > deadline) {
             throw SnakeError(ErrorKind::Network, location,
-                             "HTTP request exceeded its configured timeout.");
+                             "HTTP request exceeded its configured timeout.", "timeout");
         }
     };
     InternetHandle session(WinHttpOpen(L"Snake/0.1", WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
@@ -502,6 +505,7 @@ Value websocketReceive(std::int64_t handle, std::size_t maxPayloadBytes,
             message.emplace("kind", Value::string("close"));
             message.emplace("text", Value::string(""));
             message.emplace("data", Value::list({}));
+            message.emplace("bytes", Value::list({}));
             return Value::object(std::move(message));
         }
         if (data.size() + read > maxPayloadBytes) {
@@ -521,13 +525,16 @@ Value websocketReceive(std::int64_t handle, std::size_t maxPayloadBytes,
         message.emplace("kind", Value::string("text"));
         message.emplace("text", Value::string(std::move(text)));
         message.emplace("data", Value::list({}));
+        message.emplace("bytes", Value::list({}));
     } else {
         ValueList bytes;
         bytes.reserve(data.size());
         for (unsigned char byte : data) bytes.push_back(Value::integer(byte));
         message.emplace("kind", Value::string("binary"));
         message.emplace("text", Value::string(""));
-        message.emplace("data", Value::list(std::move(bytes)));
+        Value byteList = Value::list(std::move(bytes));
+        message.emplace("data", byteList);
+        message.emplace("bytes", byteList);
     }
     return Value::object(std::move(message));
 }

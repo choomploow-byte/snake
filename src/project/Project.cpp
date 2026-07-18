@@ -3,8 +3,10 @@
 #include "diagnostics/Error.h"
 #include "lexer/Lexer.h"
 #include "parser/Parser.h"
+#include "version/Version.h"
 
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <fstream>
 #include <sstream>
@@ -52,6 +54,40 @@ Program parseSource(const std::filesystem::path& path, const std::string& source
     Lexer lexer(path.string(), source);
     Parser parser(lexer.tokenize(), source);
     return parser.parse();
+}
+
+std::array<int, 3> semanticVersion(const std::string& text,
+                                   const SourceLocation& location) {
+    std::array<int, 3> result{};
+    std::istringstream stream(text);
+    std::string part;
+    for (std::size_t index = 0; index < result.size(); ++index) {
+        if (!std::getline(stream, part, '.') || part.empty() ||
+            !std::all_of(part.begin(), part.end(), [](unsigned char ch) { return std::isdigit(ch); })) {
+            throw SnakeError(ErrorKind::Syntax, location,
+                             "snake_version must use MAJOR.MINOR.PATCH, for example 0.1.3.");
+        }
+        try { result[index] = std::stoi(part); }
+        catch (const std::exception&) {
+            throw SnakeError(ErrorKind::Syntax, location, "snake_version contains a number that is too large.");
+        }
+    }
+    if (std::getline(stream, part, '.')) {
+        throw SnakeError(ErrorKind::Syntax, location, "snake_version must contain exactly three numbers.");
+    }
+    return result;
+}
+
+void checkVersionCompatibility(const std::string& required,
+                               const SourceLocation& location) {
+    if (required.empty()) return;
+    const auto requested = semanticVersion(required, location);
+    const auto installed = semanticVersion(componentVersions().snake, location);
+    if (requested[0] != installed[0] || requested > installed) {
+        throw SnakeError(ErrorKind::Runtime, location,
+                         "This project requires Snake " + required +
+                         ", but the installed runtime is " + componentVersions().snake + ".");
+    }
 }
 
 bool wildcardMatch(const std::string& pattern, const std::string& text, std::size_t p,
@@ -218,6 +254,9 @@ LoadedProject loadProject(const std::filesystem::path& path) {
         fields.contains("assets") ? fields.at("assets").second : require("entry").second);
     loaded.config.buildProfile = fields.contains("build") ? fields.at("build").first : "release";
     loaded.config.requiredVersion = fields.contains("snake_version") ? fields.at("snake_version").first : "";
+    if (fields.contains("snake_version")) {
+        checkVersionCompatibility(loaded.config.requiredVersion, fields.at("snake_version").second);
+    }
 
     for (std::filesystem::recursive_directory_iterator it(loaded.config.root), end; it != end; ++it) {
         if (it->is_directory()) {

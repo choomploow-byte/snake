@@ -24,6 +24,19 @@ const namespaces = [
   "task",
   "args",
   "env",
+  "sqlite",
+  "storage",
+  "cache",
+  "discord",
+  "config",
+  "log",
+  "runtime",
+  "health",
+  "metrics",
+  "process",
+  "http_server",
+  "events",
+  "scheduler",
   "Key",
   "MouseButton",
   "GamepadButton"
@@ -52,7 +65,7 @@ const keywords = [
   "false"
 ];
 
-const types = ["bool", "int", "float", "str", "list", "dict", "tuple", "object", "error", "void"];
+const types = ["bool", "int", "float", "str", "list", "dict", "tuple", "object", "native", "error", "void", "none"];
 
 const functions = {
   "assert": sig("assert(condition)", "void", ["condition"], "Fails with a source diagnostic when condition is false.", "assert(${1:condition})"),
@@ -77,20 +90,38 @@ const functions = {
   "fail": sig("fail(message)", "void", ["message"], "Raises a catchable explicit_failure error.", "fail(${1:\"message\"})"),
   "json.parse": sig("json.parse(text)", "value", ["text"], "Parses bounded UTF-8 JSON into Snake values.", "parse(${1:text})"),
   "json.stringify": sig("json.stringify(value, pretty=false)", "str", ["value", "pretty"], "Serializes a JSON-compatible Snake value.", "stringify(${1:value})"),
+  "dict.from_object": sig("dict.from_object(value)", "dict", ["value"], "Recursively converts an object to dictionaries.", "from_object(${1:value})"),
+  "object.from_dict": sig("object.from_dict(value)", "object", ["value"], "Recursively converts dictionaries to objects.", "from_dict(${1:value})"),
+  "net.http.request": sig("net.http.request(method, url)", "native", ["method", "url"], "Creates an HTTP request builder.", "request(${1:str(\"GET\")}, ${2:url})"),
   "net.http.get": sig("net.http.get(url, headers, timeout_ms)", "object", ["url", "headers", "timeout_ms"], "Performs a native HTTP GET.", "get(${1:url}, dict(), int(10000))"),
   "net.http.post": sig("net.http.post(url, body, headers, timeout_ms)", "object", ["url", "body", "headers", "timeout_ms"], "Performs a native HTTP POST.", "post(${1:url}, ${2:body}, dict(), int(10000))"),
-  "net.http.start_get": sig("net.http.start_get(url, headers, timeout_ms)", "int", ["url", "headers", "timeout_ms"], "Starts bounded asynchronous HTTP GET work.", "start_get(${1:url}, dict(), int(10000))"),
-  "net.http.start_post": sig("net.http.start_post(url, body, headers, timeout_ms)", "int", ["url", "body", "headers", "timeout_ms"], "Starts bounded asynchronous HTTP POST work.", "start_post(${1:url}, ${2:body}, dict(), int(10000))"),
+  "net.http.start_get": sig("net.http.start_get(url, headers, timeout_ms)", "native", ["url", "headers", "timeout_ms"], "Starts bounded asynchronous HTTP GET work.", "start_get(${1:url}, dict(), int(10000))"),
+  "net.http.start_post": sig("net.http.start_post(url, body, headers, timeout_ms)", "native", ["url", "body", "headers", "timeout_ms"], "Starts bounded asynchronous HTTP POST work.", "start_post(${1:url}, ${2:body}, dict(), int(10000))"),
+  "net.http.start_put": sig("net.http.start_put(url, headers, timeout_ms)", "native", ["url", "headers", "timeout_ms"], "Starts an asynchronous PUT.", "start_put(${1:url}, dict(), int(10000))"),
+  "net.http.start_patch": sig("net.http.start_patch(url, headers, timeout_ms)", "native", ["url", "headers", "timeout_ms"], "Starts an asynchronous PATCH.", "start_patch(${1:url}, dict(), int(10000))"),
+  "net.http.start_delete": sig("net.http.start_delete(url, headers, timeout_ms)", "native", ["url", "headers", "timeout_ms"], "Starts an asynchronous DELETE.", "start_delete(${1:url}, dict(), int(10000))"),
+  "net.http.start_get_stream": sig("net.http.start_get_stream(url, headers, timeout_ms)", "native", ["url", "headers", "timeout_ms"], "Starts a bounded SSE GET.", "start_get_stream(${1:url}, dict(), int(10000))"),
+  "net.http.mock": sig("net.http.mock(pattern, response)", "void", ["pattern", "response"], "Installs a test-only HTTP double.", "mock(${1:pattern}, ${2:response})"),
+  "net.url.build": sig("net.url.build(base, path_segments, query)", "str", ["base", "path_segments", "query"], "Builds a safely encoded URL.", "build(${1:base}, ${2:list()}, ${3:dict()})"),
   "net.http.is_done": sig("net.http.is_done(handle)", "bool", ["handle"], "Tests asynchronous HTTP completion.", "is_done(${1:handle})"),
   "net.http.result": sig("net.http.result(handle)", "object", ["handle"], "Consumes a completed HTTP result.", "result(${1:handle})"),
   "net.http.cancel": sig("net.http.cancel(handle)", "void", ["handle"], "Cancels delivery of an asynchronous HTTP result.", "cancel(${1:handle})"),
   "net.websocket.connect": sig("net.websocket.connect(url, timeout_ms)", "int", ["url", "timeout_ms"], "Connects a native ws/wss WebSocket.", "connect(${1:url}, int(10000))"),
+  "net.websocket.start_connect": sig("net.websocket.start_connect(url, timeout_ms)", "native", ["url", "timeout_ms"], "Starts an awaitable WebSocket connection.", "start_connect(${1:url}, int(10000))"),
   "net.websocket.is_open": sig("net.websocket.is_open(handle)", "bool", ["handle"], "Tests whether a WebSocket is open.", "is_open(${1:handle})"),
   "net.websocket.send_text": sig("net.websocket.send_text(handle, text)", "void", ["handle", "text"], "Sends one UTF-8 text message.", "send_text(${1:handle}, ${2:text})"),
   "net.websocket.send_binary": sig("net.websocket.send_binary(handle, bytes)", "void", ["handle", "bytes"], "Sends integer-byte binary data.", "send_binary(${1:handle}, ${2:bytes})"),
   "net.websocket.receive": sig("net.websocket.receive(handle, payload_limit?)", "object", ["handle", "payload_limit"], "Synchronously receives one bounded WebSocket message.", "receive(${1:handle})"),
   "net.websocket.close": sig("net.websocket.close(handle)", "void", ["handle"], "Performs a graceful WebSocket close.", "close(${1:handle})"),
   "task.start": sig("task.start(function)", "int", ["function"], "Starts a cooperative zero-argument void function.", "start(${1:function_name})"),
+  "task.await": sig("task.await(awaitable)", "value", ["awaitable"], "Suspends the current task while the event loop continues.", "await(${1:awaitable})"),
+  "task.await_all": sig("task.await_all(awaitables)", "list", ["awaitables"], "Awaits all submitted operations in input order.", "await_all(${1:list()})"),
+  "task.await_any": sig("task.await_any(awaitables)", "value", ["awaitables"], "Returns the first completed awaitable result.", "await_any(${1:list()})"),
+  "task.sleep": sig("task.sleep(seconds)", "void", ["seconds"], "Sleeps the current task while sibling work advances.", "sleep(${1:float(1.0)})"),
+  "task.timer": sig("task.timer(seconds, result?)", "native", ["seconds", "result"], "Creates a native timer awaitable.", "timer(${1:float(1.0)})"),
+  "task.on_cancel": sig("task.on_cancel(function)", "void", ["function"], "Registers ordered task cancellation cleanup.", "on_cancel(${1:function_name})"),
+  "task.supervise": sig("task.supervise(function, max_restarts, backoff_seconds)", "int", ["function", "max_restarts", "backoff_seconds"], "Restarts a failed task with exponential backoff.", "supervise(${1:function_name}, int(${2:5}), float(${3:2.0}))"),
+  "task.worker_count": sig("task.worker_count()", "int", [], "Returns the shared native worker count.", "worker_count()"),
   "task.wait": sig("task.wait(seconds)", "void", ["seconds"], "Suspends the current cooperative task.", "wait(${1:float(1.0)})"),
   "task.yield": sig("task.yield()", "void", [], "Yields to the next ready cooperative task.", "yield()"),
   "task.await_http": sig("task.await_http(handle)", "void", ["handle"], "Suspends until asynchronous HTTP completes.", "await_http(${1:handle})"),
@@ -102,6 +133,44 @@ const functions = {
   "args.count": sig("args.count()", "int", [], "Returns positional script argument count.", "count()"),
   "env.get": sig("env.get(name, fallback=...)", "str/value", ["name", "fallback"], "Reads an environment variable without mutation.", "get(${1:str(\"NAME\")}, fallback=${2:str(\"\")})"),
   "env.has": sig("env.has(name)", "bool", ["name"], "Tests whether an environment variable exists.", "has(${1:str(\"NAME\")})"),
+  "sqlite.open": sig("sqlite.open(path)", "native", ["path"], "Opens a SQLite database or :memory: connection.", "open(${1:str(\":memory:\")})"),
+  "storage.kv_open": sig("storage.kv_open(path)", "native", ["path"], "Opens an atomic JSON-compatible key/value store.", "kv_open(${1:path})"),
+  "storage.json_file": sig("storage.json_file(path)", "native", ["path"], "Opens an atomic JSON state file.", "json_file(${1:path})"),
+  "cache.create": sig("cache.create(max_entries, ttl_seconds)", "native", ["max_entries", "ttl_seconds"], "Creates a process-local TTL LRU cache.", "create(int(${1:500}), float(${2:60.0}))"),
+  "discord.client": sig("discord.client(token)", "native", ["token"], "Creates a Discord client.", "client(${1:token})"),
+  "discord.mock_client": sig("discord.mock_client()", "native", [], "Creates a deterministic test client.", "mock_client()"),
+  "discord.command_router": sig("discord.command_router(prefix)", "native", ["prefix"], "Creates a message command router.", "command_router(${1:str(\"!\")})"),
+  "discord.guild_config": sig("discord.guild_config(store)", "native", ["store"], "Creates per-guild configuration over SQLite, KV, JSON-file, or cache storage.", "guild_config(${1:store})"),
+  "discord.webhook.send": sig("discord.webhook.send(url, payload)", "native", ["url", "payload"], "Sends a Discord webhook payload.", "send(${1:url}, ${2:payload})"),
+  "discord.verify_interaction": sig("discord.verify_interaction(request, public_key)", "bool", ["request", "public_key"], "Verifies Discord Ed25519 request headers and body.", "verify_interaction(${1:request}, ${2:public_key})"),
+  "config.load": sig("config.load(path, fallback=...)", "dict", ["path", "fallback"], "Loads TOML or JSON configuration.", "load(${1:path}, fallback=${2:dict()})"),
+  "log.set_level": sig("log.set_level(level)", "void", ["level"], "Sets the minimum structured log level.", "set_level(${1:str(\"info\")})"),
+  "log.set_format": sig("log.set_format(format)", "void", ["format"], "Chooses plain or json log output.", "set_format(${1:str(\"plain\")})"),
+  "log.debug": sig("log.debug(message, fields?)", "void", ["message", "fields"], "Writes a debug event.", "debug(${1:message}, ${2:dict()})"),
+  "log.info": sig("log.info(message, fields?)", "void", ["message", "fields"], "Writes an info event.", "info(${1:message}, ${2:dict()})"),
+  "log.warn": sig("log.warn(message, fields?)", "void", ["message", "fields"], "Writes a warning event.", "warn(${1:message}, ${2:dict()})"),
+  "log.error": sig("log.error(message, fields?)", "void", ["message", "fields"], "Writes an error event.", "error(${1:message}, ${2:dict()})"),
+  "runtime.on_shutdown": sig("runtime.on_shutdown(function)", "void", ["function"], "Registers ordered graceful cleanup.", "on_shutdown(${1:function_name})"),
+  "runtime.shutdown": sig("runtime.shutdown()", "void", [], "Requests graceful shutdown.", "shutdown()"),
+  "health.set_check": sig("health.set_check(name, function)", "void", ["name", "function"], "Registers a named health check.", "set_check(${1:name}, ${2:function_name})"),
+  "health.status": sig("health.status()", "dict", [], "Runs and returns health checks.", "status()"),
+  "metrics.increment": sig("metrics.increment(name, amount?)", "void", ["name", "amount"], "Increments an in-memory counter.", "increment(${1:name})"),
+  "metrics.gauge": sig("metrics.gauge(name, value)", "void", ["name", "value"], "Sets an in-memory gauge.", "gauge(${1:name}, ${2:value})"),
+  "metrics.snapshot": sig("metrics.snapshot()", "dict", [], "Returns all counters and gauges.", "snapshot()"),
+  "process.pid": sig("process.pid()", "int", [], "Returns the process id.", "pid()"),
+  "process.uptime": sig("process.uptime()", "float", [], "Returns process uptime seconds.", "uptime()"),
+  "process.on_signal": sig("process.on_signal(name, function)", "void", ["name", "function"], "Registers an advanced signal callback.", "on_signal(${1:name}, ${2:function_name})"),
+  "http_server.create": sig("http_server.create()", "native", [], "Creates a minimal HTTP server.", "create()"),
+  "http_server.response": sig("http_server.response()", "native", [], "Creates a fluent response value.", "response()"),
+  "http_server.text_response": sig("http_server.text_response(status, text)", "native", ["status", "text"], "Creates a text response.", "text_response(int(${1:200}), ${2:text})"),
+  "http_server.json_response": sig("http_server.json_response(status, data)", "native", ["status", "data"], "Creates a JSON response.", "json_response(int(${1:200}), ${2:data})"),
+  "http_server.stream_response": sig("http_server.stream_response(status)", "native", ["status"], "Creates an SSE response.", "stream_response(int(${1:200}))"),
+  "events.on": sig("events.on(name, function)", "void", ["name", "function"], "Registers an ordered in-process event handler.", "on(${1:name}, ${2:function_name})"),
+  "events.emit": sig("events.emit(name, payload)", "int", ["name", "payload"], "Emits a synchronous in-process event.", "emit(${1:name}, ${2:payload})"),
+  "scheduler.every": sig("scheduler.every(seconds, function)", "int", ["seconds", "function"], "Schedules a recurring interval callback.", "every(${1:float(60.0)}, ${2:function_name})"),
+  "scheduler.cron": sig("scheduler.cron(expression, function)", "int", ["expression", "function"], "Schedules a five-field cron callback.", "cron(${1:str(\"* * * * *\")}, ${2:function_name})"),
+  "scheduler.cancel": sig("scheduler.cancel(handle)", "bool", ["handle"], "Cancels a scheduled job.", "cancel(${1:handle})"),
+  "scheduler.clear": sig("scheduler.clear()", "void", [], "Cancels all scheduled jobs.", "clear()"),
   "console.print": sig("console.print(value)", "void", ["value"], "Prints a value followed by a newline.", "print(${1:value})"),
   "console.warn": sig("console.warn(value)", "void", ["value"], "Prints a warning to stderr.", "warn(${1:value})"),
   "console.error": sig("console.error(value)", "void", ["value"], "Prints an error value to stderr.", "error(${1:value})"),
@@ -220,6 +289,77 @@ const functions = {
   "render3d.mouseY": sig("render3d.mouseY()", "float", [], "Mouse Y position.", "mouseY()"),
   "render3d.deltaTime": sig("render3d.deltaTime()", "float", [], "Seconds since previous render.", "deltaTime()")
 };
+
+const nativeMethodSignatures = {
+  header: sig("header(name, value)", "native", ["name", "value"], "Adds a header and returns the resource.", "header(${1:name}, ${2:value})"),
+  query: sig("query(key, value)", "native", ["key", "value"], "Adds a query value.", "query(${1:key}, ${2:value})"),
+  json_body: sig("json_body(value)", "native", ["value"], "Sets an explicit JSON body.", "json_body(${1:value})"),
+  form_body: sig("form_body(values)", "native", ["values"], "Sets an explicit form body.", "form_body(${1:values})"),
+  timeout: sig("timeout(milliseconds)", "native", ["milliseconds"], "Sets the native operation timeout.", "timeout(int(${1:5000}))"),
+  retry: sig("retry(count, backoff, allow_unsafe=false)", "native", ["count", "backoff", "allow_unsafe"], "Configures exponential retries.", "retry(int(${1:3}), float(${2:0.5}))"),
+  basic_auth: sig("basic_auth(user, password)", "native", ["user", "password"], "Adds HTTP Basic authorization.", "basic_auth(${1:user}, ${2:password})"),
+  bearer_auth: sig("bearer_auth(token)", "native", ["token"], "Adds Bearer authorization.", "bearer_auth(${1:token})"),
+  send: sig("send()", "native", [], "Sends or queues the native operation.", "send()"),
+  ok: sig("ok()", "bool", [], "Returns true for a 2xx response.", "ok()"),
+  json: sig("json()", "value", [], "Decodes bounded JSON.", "json()"),
+  events: sig("events()", "list", [], "Parses buffered server-sent events.", "events()"),
+  execute: sig("execute(sql, parameters)", "int", ["sql", "parameters"], "Executes parameterized SQL.", "execute(${1:sql}, ${2:list()})"),
+  start_execute: sig("start_execute(sql, parameters)", "native", ["sql", "parameters"], "Starts parameterized SQL execution.", "start_execute(${1:sql}, ${2:list()})"),
+  start_query: sig("start_query(sql, parameters)", "native", ["sql", "parameters"], "Starts a parameterized query.", "start_query(${1:sql}, ${2:list()})"),
+  close: sig("close()", "void", [], "Closes the native resource.", "close()"),
+  is_open: sig("is_open()", "bool", [], "Returns whether the resource is open.", "is_open()"),
+  set: sig("set(key, value)", "native", ["key", "value"], "Stores a value.", "set(${1:key}, ${2:value})"),
+  get: sig("get(key, fallback=...)", "value", ["key", "fallback"], "Gets a value with optional fallback.", "get(${1:key}, fallback=${2:none})"),
+  remove: sig("remove(key)", "bool", ["key"], "Removes a value.", "remove(${1:key})"),
+  load: sig("load(fallback=...)", "value", ["fallback"], "Loads persisted state.", "load(fallback=${1:dict()})"),
+  save: sig("save(value)", "void", ["value"], "Atomically saves state.", "save(${1:value})"),
+  clear: sig("clear()", "void", [], "Clears recorded or cached values.", "clear()"),
+  on_message: sig("on_message(function)", "native", ["function"], "Registers a message callback.", "on_message(${1:function_name})"),
+  on_close: sig("on_close(function)", "native", ["function"], "Registers a close callback.", "on_close(${1:function_name})"),
+  on_pong: sig("on_pong(function)", "native", ["function"], "Registers a pong callback when supported.", "on_pong(${1:function_name})"),
+  set_heartbeat: sig("set_heartbeat(seconds)", "native", ["seconds"], "Sets the liveness interval.", "set_heartbeat(float(${1:30.0}))"),
+  set_max_payload: sig("set_max_payload(bytes)", "native", ["bytes"], "Sets the incoming payload cap.", "set_max_payload(int(${1:1048576}))"),
+  send_text: sig("send_text(text)", "void", ["text"], "Sends a text message.", "send_text(${1:text})"),
+  send_binary: sig("send_binary(bytes)", "void", ["bytes"], "Sends integer-byte binary data.", "send_binary(${1:bytes})"),
+  start_receive: sig("start_receive()", "native", [], "Starts an awaitable receive.", "start_receive()"),
+  route: sig("route(method, path, function)", "native", ["method", "path", "function"], "Registers an HTTP route.", "route(${1:str(\"GET\")}, ${2:path}, ${3:function_name})"),
+  group: sig("group(prefix)", "native", ["prefix"], "Creates a prefixed route group.", "group(${1:prefix})"),
+  listen: sig("listen(port, host?)", "void", ["port", "host"], "Starts the HTTP listener.", "listen(int(${1:8080}))"),
+  stop: sig("stop()", "void", [], "Stops the resource.", "stop()"),
+  is_listening: sig("is_listening()", "bool", [], "Returns listener state.", "is_listening()"),
+  param: sig("param(name)", "str", ["name"], "Gets a route path parameter.", "param(${1:name})"),
+  start_stream: sig("start_stream(status)", "native", ["status"], "Starts an SSE response.", "start_stream(int(${1:200}))"),
+  write_event: sig("write_event(name, data)", "native", ["name", "data"], "Writes a server-sent event.", "write_event(${1:name}, ${2:data})"),
+  add: sig("add(name, function)", "native", ["name", "function"], "Adds a command handler.", "add(${1:name}, ${2:function_name})"),
+  dispatch: sig("dispatch(message)", "bool", ["message"], "Dispatches a command message.", "dispatch(${1:message})"),
+  reply: sig("reply(message, text)", "native", ["message", "text"], "Replies to a Discord message.", "reply(${1:message}, ${2:text})"),
+  respond: sig("respond(interaction, text)", "native", ["interaction", "text"], "Responds to an interaction.", "respond(${1:interaction}, ${2:text})"),
+  register_slash_command: sig("register_slash_command(name, description, options, guild_id?)", "void", ["name", "description", "options", "guild_id"], "Queues a slash command descriptor.", "register_slash_command(${1:name}, ${2:description}, ${3:list()})"),
+  start: sig("start()", "void", [], "Starts native background work.", "start()"),
+  run: sig("run()", "void", [], "Starts and runs the shared event loop.", "run()"),
+  is_done: sig("is_done()", "bool", [], "Returns awaitable completion state.", "is_done()"),
+  cancel: sig("cancel()", "void", [], "Cancels the awaitable.", "cancel()"),
+  result: sig("result()", "value", [], "Waits for and returns the result.", "result()")
+};
+
+const nativeFactoryMembers = [
+  ["net.http.request", ["header", "query", "json_body", "form_body", "timeout", "retry", "basic_auth", "bearer_auth", "send"]],
+  ["request.send", ["ok", "json", "events"]],
+  ["net.http.start_", ["is_done", "cancel", "result"]],
+  ["net.websocket.start_connect", ["on_message", "on_close", "on_pong", "set_heartbeat", "set_max_payload", "send_text", "send_binary", "start_receive", "is_open", "close"]],
+  ["sqlite.open", ["execute", "query", "start_execute", "start_query", "is_open", "close"]],
+  ["storage.kv_open", ["set", "get", "remove", "close"]],
+  ["storage.json_file", ["load", "save", "close"]],
+  ["cache.create", ["set", "get", "remove", "clear"]],
+  ["discord.client", ["on_message_create", "on_reaction_add", "on_reaction_remove", "on_guild_member_add", "on_guild_member_remove", "on_interaction_create", "send", "reply", "respond", "register_slash_command", "start", "run", "stop", "close"]],
+  ["discord.mock_client", ["on_message_create", "emit", "sent_messages", "registered_commands", "clear_sent", "send", "reply", "respond"]],
+  ["discord.command_router", ["add", "dispatch"]],
+  ["discord.guild_config", ["get", "set"]],
+  ["http_server.create", ["route", "group", "listen", "stop", "is_listening", "close"]],
+  ["server.group", ["route"]],
+  ["http_server.response", ["start_stream", "write_event", "header"]],
+  ["http_server.stream_response", ["write_event", "header"]]
+];
 
 const namespaceMembers = buildNamespaceMembers();
 
@@ -510,6 +650,9 @@ function completionProvider() {
 
 function completionsForMember(document, base) {
   const members = [...(namespaceMembers.get(base) || [])];
+  for (const member of inferredNativeMembers(document, base)) {
+    if (!members.includes(member)) members.push(member);
+  }
   for (const member of findEnumMembers(document, base)) {
     if (!members.includes(member)) members.push(member);
   }
@@ -525,10 +668,29 @@ function completionsForMember(document, base) {
     const full = `${base}.${memberName}`;
     if (namespaceMembers.has(full)) return item(memberName, vscode.CompletionItemKind.Module, `${full} namespace`);
     if (full === "math.pi") return item(memberName, vscode.CompletionItemKind.Constant, "math.pi: float");
-    const meta = functions[full];
+    const meta = functions[full] || nativeMethodSignatures[memberName];
     if (meta) return functionCompletion(memberName, meta.label, meta.documentation, meta.insertText);
     return item(memberName, vscode.CompletionItemKind.Property, full);
   });
+}
+
+function inferredNativeMembers(document, base) {
+  const escaped = base.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const expressionPattern = new RegExp(`\\b${escaped}\\s*=\\s*([^\\r\\n]+)`, "g");
+  let expression = "";
+  let match;
+  while ((match = expressionPattern.exec(document.getText())) !== null) expression = match[1];
+  if (!expression) return [];
+  for (const [factory, members] of nativeFactoryMembers) {
+    if (expression.includes(factory)) return members;
+  }
+  if (expression.includes("task.await") && expression.includes("websocket")) {
+    return nativeFactoryMembers.find(([factory]) => factory === "net.websocket.start_connect")[1];
+  }
+  if (expression.includes("task.await") && (expression.includes(".send()") || expression.includes("net.http"))) {
+    return ["ok", "json", "events"];
+  }
+  return [];
 }
 
 function item(label, kind, detail) {

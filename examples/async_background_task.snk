@@ -1,0 +1,10 @@
+fn poll_status() -> void then:
+    url = args.get(int(0), fallback=str("https://example.com"))
+    request = net.http.start_get(url, dict(), int(5000))
+    response = task.await(request)
+    fields = dict()
+    fields.set(str("status"), response.status)
+    log.info(str("Status poll completed"), fields)
+
+task.supervise(poll_status, int(3), float(1.0))
+task.run()

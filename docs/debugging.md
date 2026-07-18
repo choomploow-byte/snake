@@ -1,6 +1,6 @@
 # Debugging Snake
 
-Snake 0.1.2 includes runtime inspection, a native Debug Adapter Protocol (DAP)
+Snake 0.1.3 includes runtime inspection, a native Debug Adapter Protocol (DAP)
 server, and an official VS Code debugger. The setup wizard installs the VS Code
 extension automatically when VS Code is found.
 

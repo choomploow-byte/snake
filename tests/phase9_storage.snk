@@ -1,0 +1,66 @@
+async_db = sqlite.open(str(":memory:"))
+async_state = object()
+async_state.count = int(0)
+
+fn query_worker() -> void then:
+    rows = task.await(async_db.start_query(str("SELECT COUNT(*) AS total FROM users"), list()))
+    for row in rows then:
+        async_state.count = row.get(str("total"))
+
+fn test_sqlite_parameterized_queries_and_async_query() -> void then:
+    db = sqlite.open(str(":memory:"))
+    db.execute(str("CREATE TABLE users (id TEXT PRIMARY KEY, xp INTEGER)"), list())
+    db.execute(str("INSERT INTO users VALUES (?, ?)"), list(str("ada"), int(120)))
+    db.execute(str("INSERT INTO users VALUES (?, ?)"), list(str("grace"), int(80)))
+    rows = db.query(str("SELECT id, xp FROM users WHERE xp > ? ORDER BY xp DESC"), list(int(100)))
+    found = false
+    for row in rows then:
+        found = row.get(str("id")) == str("ada") and row.get(str("xp")) == int(120)
+    assert(found)
+    async_db.execute(str("CREATE TABLE users (id TEXT PRIMARY KEY, xp INTEGER)"), list())
+    async_db.execute(str("INSERT INTO users VALUES (?, ?)"), list(str("snake"), int(1)))
+    handle = task.start(query_worker)
+    task.run()
+    assert(task.is_done(handle))
+    assert(async_state.count == int(1))
+    db.close()
+    assert(not db.is_open())
+
+fn test_kv_and_json_file_atomic_persistence() -> void then:
+    kv = storage.kv_open(str("../phase9-test.kv"))
+    kv.set(str("prefix"), str("!"))
+    assert(kv.get(str("prefix"), fallback = str("?")) == str("!"))
+    assert(kv.get(str("missing"), fallback = str("fallback")) == str("fallback"))
+    kv.close()
+    reopened = storage.kv_open(str("../phase9-test.kv"))
+    assert(reopened.get(str("prefix"), fallback = str("?")) == str("!"))
+    reopened.close()
+
+    store = storage.json_file(str("../phase9-state.json"))
+    data = store.load(fallback = dict())
+    data.set(str("restarts"), int(3))
+    store.save(data)
+    loaded = store.load(fallback = dict())
+    assert(loaded.get(str("restarts")) == int(3))
+    store.close()
+    file.delete(str("phase9-test.kv"))
+    file.delete(str("phase9-state.json"))
+
+fn test_cache_ttl_and_lru_bound() -> void then:
+    memory = cache.create(int(2), float(0.03))
+    memory.set(str("a"), int(1))
+    memory.set(str("b"), int(2))
+    assert(memory.get(str("a"), fallback = int(0)) == int(1))
+    memory.set(str("c"), int(3))
+    assert(memory.get(str("b"), fallback = int(0)) == int(0))
+    assert(memory.size() == int(2))
+    task.sleep(float(0.04))
+    assert(memory.get(str("a"), fallback = int(0)) == int(0))
+    assert(memory.get(str("c"), fallback = int(0)) == int(0))
+
+fn test_storage_resource_open_close_stress() -> void then:
+    for index in int(1) t int(100) then:
+        db = sqlite.open(str(":memory:"))
+        db.execute(str("SELECT ?"), list(index))
+        db.close()
+        assert(not db.is_open())

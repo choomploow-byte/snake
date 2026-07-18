@@ -65,6 +65,67 @@ std::optional<double> constantNumber(const Expr& expr) {
     return std::nullopt;
 }
 
+void collectTaskCalls(const Expr& expr, std::unordered_set<std::string>& calls,
+                      bool& directlyTaskOnly) {
+    if (const auto* call = dynamic_cast<const CallExpr*>(&expr)) {
+        const std::string path = pathFromExpr(*call->callee);
+        if (!path.empty()) calls.insert(path);
+        if (path == "task.await" || path == "task.await_all" || path == "task.await_any" ||
+            path == "task.sleep" || path == "task.on_cancel") {
+            directlyTaskOnly = true;
+        }
+        collectTaskCalls(*call->callee, calls, directlyTaskOnly);
+        for (const auto& argument : call->args) collectTaskCalls(*argument, calls, directlyTaskOnly);
+        return;
+    }
+    if (const auto* unary = dynamic_cast<const UnaryExpr*>(&expr)) {
+        collectTaskCalls(*unary->right, calls, directlyTaskOnly);
+    } else if (const auto* binary = dynamic_cast<const BinaryExpr*>(&expr)) {
+        collectTaskCalls(*binary->left, calls, directlyTaskOnly);
+        collectTaskCalls(*binary->right, calls, directlyTaskOnly);
+    } else if (const auto* member = dynamic_cast<const MemberExpr*>(&expr)) {
+        collectTaskCalls(*member->object, calls, directlyTaskOnly);
+    } else if (const auto* named = dynamic_cast<const NamedArgumentExpr*>(&expr)) {
+        collectTaskCalls(*named->value, calls, directlyTaskOnly);
+    } else if (const auto* list = dynamic_cast<const ListExpr*>(&expr)) {
+        for (const auto& item : list->elements) collectTaskCalls(*item, calls, directlyTaskOnly);
+    } else if (const auto* object = dynamic_cast<const ObjectExpr*>(&expr)) {
+        for (const auto& field : object->fields) collectTaskCalls(*field.value, calls, directlyTaskOnly);
+    }
+}
+
+void collectTaskCalls(const Block& block, std::unordered_set<std::string>& calls,
+                      bool& directlyTaskOnly) {
+    for (const auto& statement : block.statements) {
+        if (const auto* expression = dynamic_cast<const ExprStmt*>(statement.get())) {
+            collectTaskCalls(*expression->expr, calls, directlyTaskOnly);
+        } else if (const auto* assignment = dynamic_cast<const AssignStmt*>(statement.get())) {
+            collectTaskCalls(*assignment->target, calls, directlyTaskOnly);
+            collectTaskCalls(*assignment->value, calls, directlyTaskOnly);
+        } else if (const auto* destructure = dynamic_cast<const DestructureStmt*>(statement.get())) {
+            collectTaskCalls(*destructure->value, calls, directlyTaskOnly);
+        } else if (const auto* branch = dynamic_cast<const IfStmt*>(statement.get())) {
+            for (const auto& item : branch->branches) {
+                collectTaskCalls(*item.condition, calls, directlyTaskOnly);
+                collectTaskCalls(item.body, calls, directlyTaskOnly);
+            }
+            if (branch->elseBody) collectTaskCalls(*branch->elseBody, calls, directlyTaskOnly);
+        } else if (const auto* loop = dynamic_cast<const WhileStmt*>(statement.get())) {
+            collectTaskCalls(*loop->condition, calls, directlyTaskOnly);
+            collectTaskCalls(loop->body, calls, directlyTaskOnly);
+        } else if (const auto* loop = dynamic_cast<const ForStmt*>(statement.get())) {
+            collectTaskCalls(*loop->iterable, calls, directlyTaskOnly);
+            collectTaskCalls(loop->body, calls, directlyTaskOnly);
+        } else if (const auto* guarded = dynamic_cast<const TryCatchStmt*>(statement.get())) {
+            collectTaskCalls(guarded->tryBody, calls, directlyTaskOnly);
+            collectTaskCalls(guarded->catchBody, calls, directlyTaskOnly);
+        } else if (const auto* returned = dynamic_cast<const ReturnStmt*>(statement.get());
+                   returned && returned->value) {
+            collectTaskCalls(*returned->value, calls, directlyTaskOnly);
+        }
+    }
+}
+
 } // namespace
 
 void SemanticAnalyzer::analyze(const Program& program) {
@@ -92,6 +153,8 @@ void SemanticAnalyzer::reset(const Program& program, std::vector<SnakeError>* er
     functions_.clear();
     enums_.clear();
     globalConstants_.clear();
+    taskOnlyFunctions_.clear();
+    currentFunction_.clear();
     push();
 
     auto report = [&](SnakeError error) {
@@ -131,6 +194,27 @@ void SemanticAnalyzer::reset(const Program& program, std::vector<SnakeError>* er
         if (const auto* assignment = dynamic_cast<const AssignStmt*>(stmt.get()); assignment && assignment->isConstant) {
             if (const auto* name = dynamic_cast<const NameExpr*>(assignment->target.get())) {
                 globalConstants_.try_emplace(name->name, assignment->location);
+            }
+        }
+    }
+
+    std::unordered_map<std::string, std::unordered_set<std::string>> calls;
+    for (const auto& [name, function] : functions_) {
+        bool direct = false;
+        collectTaskCalls(function->body, calls[name], direct);
+        if (direct) taskOnlyFunctions_.insert(name);
+    }
+    bool changed = true;
+    while (changed) {
+        changed = false;
+        for (const auto& [name, dependencies] : calls) {
+            if (taskOnlyFunctions_.contains(name)) continue;
+            if (std::any_of(dependencies.begin(), dependencies.end(),
+                            [&](const std::string& dependency) {
+                                return taskOnlyFunctions_.contains(dependency);
+                            })) {
+                taskOnlyFunctions_.insert(name);
+                changed = true;
             }
         }
     }
@@ -196,6 +280,8 @@ ValueType SemanticAnalyzer::lookup(const std::string& name, const SourceLocation
 std::vector<std::string> SemanticAnalyzer::visibleNames() const {
     std::vector<std::string> names = {
         "console", "cpu", "math", "file", "time", "system", "input", "audio", "render2d", "render3d", "json", "net", "task", "args", "env",
+        "sqlite", "storage", "cache", "discord", "config", "log", "runtime", "health",
+        "metrics", "process", "http_server", "events", "scheduler",
         "bool", "int", "float", "str", "list", "dict", "tuple", "object", "combine", "lf", "assert", "fail"
     };
     for (const auto& scope : scopes_) {
@@ -312,6 +398,8 @@ void SemanticAnalyzer::analyzeStmt(const Stmt& stmt, bool insideLoop, const std:
                              "Test function '" + function->name + "' must accept no parameters.");
         }
         push();
+        const std::string previousFunction = currentFunction_;
+        currentFunction_ = function->name;
         try {
             for (const auto& param : function->params) {
                 if (!isTypeName(param.typeName)) {
@@ -330,9 +418,11 @@ void SemanticAnalyzer::analyzeStmt(const Stmt& stmt, bool insideLoop, const std:
                 analyzeStmt(*bodyStmt, false, function->returnType);
             }
         } catch (...) {
+            currentFunction_ = previousFunction;
             pop();
             throw;
         }
+        currentFunction_ = previousFunction;
         pop();
         return;
     }
@@ -606,6 +696,7 @@ ValueType SemanticAnalyzer::infer(const Expr& expr, bool allowConcat) {
             if (!suggestion.empty()) message += "\n\nDid you mean '" + suggestion + "'?";
             throw SnakeError(ErrorKind::Name, member->location, message);
         }
+        if (baseType == ValueType::Native) return ValueType::None;
         if (baseType != ValueType::Object && baseType != ValueType::None) {
             throw SnakeError(ErrorKind::Type, member->object->location,
                              "Property access expects object, got " + typeName(baseType) + ".");
@@ -674,11 +765,40 @@ ValueType SemanticAnalyzer::inferCall(const CallExpr& expr, bool allowConcat) {
              !namespacedCall)) {
             return inferDictionaryCall(*member, expr);
         }
+        if (receiver == ValueType::Native) {
+            for (const auto& argument : expr.args) {
+                if (const auto* named = dynamic_cast<const NamedArgumentExpr*>(argument.get())) {
+                    (void)infer(*named->value, false);
+                } else {
+                    (void)infer(*argument, false);
+                }
+            }
+            return ValueType::None;
+        }
+        if (receiver == ValueType::None && !namespacedCall) {
+            for (const auto& argument : expr.args) {
+                if (const auto* named = dynamic_cast<const NamedArgumentExpr*>(argument.get())) {
+                    (void)infer(*named->value, false);
+                } else {
+                    (void)infer(*argument, false);
+                }
+            }
+            return ValueType::None;
+        }
     }
     const auto path = pathFromExpr(*expr.callee);
+    if (taskOnlyFunctions_.contains(path) && currentFunction_.empty()) {
+        throw SnakeError(ErrorKind::Type, expr.location,
+                         "Task-only function '" + path +
+                             "' cannot be called from top level; pass it to task.start() or task.supervise().");
+    }
     if (path.starts_with("task.")) {
-        if (path == "task.start") {
-            if (expr.args.size() != 1) throw SnakeError(ErrorKind::Runtime, expr.location, "task.start expected 1 argument.");
+        if (path == "task.start" || path == "task.supervise") {
+            const std::size_t expected = path == "task.start" ? 1 : 3;
+            if (expr.args.size() != expected) {
+                throw SnakeError(ErrorKind::Runtime, expr.location,
+                                 path + " expected " + std::to_string(expected) + " argument(s).");
+            }
             const ValueType functionType = infer(*expr.args[0], false);
             if (functionType != ValueType::Function) throw SnakeError(ErrorKind::Type, expr.args[0]->location, "task.start expected a function name.");
             if (const auto* name = dynamic_cast<const NameExpr*>(expr.args[0].get())) {
@@ -688,12 +808,13 @@ ValueType SemanticAnalyzer::inferCall(const CallExpr& expr, bool allowConcat) {
                     throw SnakeError(ErrorKind::Type, name->location, "Task functions accept no parameters and return void.");
                 }
             }
+            for (std::size_t i = 1; i < expr.args.size(); ++i) (void)infer(*expr.args[i], false);
             return ValueType::Int;
         }
         if (path == "task.cancel" || path == "task.is_done") {
             if (expr.args.size() != 1) throw SnakeError(ErrorKind::Runtime, expr.location, path + " expected 1 argument.");
             const ValueType handle = infer(*expr.args[0], false);
-            if (handle != ValueType::Int && handle != ValueType::None) throw SnakeError(ErrorKind::Type, expr.args[0]->location, path + " handle expected int.");
+            if (handle != ValueType::Int && handle != ValueType::Native && handle != ValueType::None) throw SnakeError(ErrorKind::Type, expr.args[0]->location, path + " handle expected int or awaitable.");
             return path == "task.is_done" ? ValueType::Bool : ValueType::None;
         }
         if (path == "task.poll" || path == "task.run" || path == "task.yield") {
@@ -706,11 +827,46 @@ ValueType SemanticAnalyzer::inferCall(const CallExpr& expr, bool allowConcat) {
             if (seconds != ValueType::Int && seconds != ValueType::Float && seconds != ValueType::None) throw SnakeError(ErrorKind::Type, expr.args[0]->location, "task.wait seconds expected int or float.");
             return ValueType::None;
         }
-        if (path == "task.await_http") {
-            if (expr.args.size() != 1) throw SnakeError(ErrorKind::Runtime, expr.location, "task.await_http expected 1 argument.");
+        if (path == "task.await" || path == "task.await_http") {
+            if (expr.args.size() != 1) throw SnakeError(ErrorKind::Runtime, expr.location, path + " expected 1 argument.");
+            if (currentFunction_.empty()) {
+                throw SnakeError(ErrorKind::Type, expr.location,
+                                 path + " can only be used inside a function launched as a task.");
+            }
             const ValueType handle = infer(*expr.args[0], false);
-            if (handle != ValueType::Int && handle != ValueType::None) throw SnakeError(ErrorKind::Type, expr.args[0]->location, "task.await_http handle expected int.");
+            if (handle != ValueType::Int && handle != ValueType::Native && handle != ValueType::None) throw SnakeError(ErrorKind::Type, expr.args[0]->location, path + " expected an awaitable handle.");
+            return path == "task.await_http" ? ValueType::None : ValueType::None;
+        }
+        if (path == "task.await_all" || path == "task.await_any") {
+            if (expr.args.size() != 1) throw SnakeError(ErrorKind::Runtime, expr.location, path + " expected 1 argument.");
+            if (currentFunction_.empty()) throw SnakeError(ErrorKind::Type, expr.location, path + " can only be used inside a task function.");
+            (void)infer(*expr.args[0], false);
+            return path == "task.await_all" ? ValueType::List : ValueType::None;
+        }
+        if (path == "task.sleep") {
+            if (expr.args.size() != 1) throw SnakeError(ErrorKind::Runtime, expr.location, "task.sleep expected 1 argument.");
+            if (currentFunction_.empty()) throw SnakeError(ErrorKind::Type, expr.location, "task.sleep can only be used inside a task function.");
+            (void)infer(*expr.args[0], false);
             return ValueType::None;
+        }
+        if (path == "task.on_cancel") {
+            if (expr.args.size() != 1) throw SnakeError(ErrorKind::Runtime, expr.location, "task.on_cancel expected 1 argument.");
+            if (currentFunction_.empty()) throw SnakeError(ErrorKind::Type, expr.location, "task.on_cancel can only be used inside a task function.");
+            (void)infer(*expr.args[0], false);
+            return ValueType::None;
+        }
+        if (path == "task.worker_count") {
+            if (!expr.args.empty()) throw SnakeError(ErrorKind::Runtime, expr.location, "task.worker_count expected 0 arguments.");
+            return ValueType::Int;
+        }
+        if (path == "task.timer") {
+            if (expr.args.empty() || expr.args.size() > 2) {
+                throw SnakeError(ErrorKind::Runtime, expr.location,
+                                 "task.timer expected seconds and an optional result value.");
+            }
+            (void)infer(*expr.args[0], false);
+            if (expr.args.size() == 2) (void)infer(*expr.args[1], false);
+            return ValueType::Native;
         }
         throw SnakeError(ErrorKind::Name, expr.location, "Unknown task function '" + path + "'.");
     }
@@ -733,6 +889,34 @@ ValueType SemanticAnalyzer::inferCall(const CallExpr& expr, bool allowConcat) {
             return infer(*fallback->value, false);
         }
         return ValueType::Str;
+    }
+    if (path == "config.load") {
+        if (expr.args.empty() || expr.args.size() > 2) {
+            throw SnakeError(ErrorKind::Runtime, expr.location,
+                             "config.load expected a path and optional fallback= value.");
+        }
+        (void)infer(*expr.args[0], false);
+        if (expr.args.size() == 2) {
+            const auto* fallback = dynamic_cast<const NamedArgumentExpr*>(expr.args[1].get());
+            if (!fallback || fallback->name != "fallback") {
+                throw SnakeError(ErrorKind::Syntax, expr.args[1]->location,
+                                 "config.load accepts its second argument as fallback=.");
+            }
+            (void)infer(*fallback->value, false);
+        }
+        return ValueType::Dict;
+    }
+    if (path == "runtime.on_shutdown" || path == "process.on_signal" || path == "health.set_check") {
+        for (const auto& argument : expr.args) (void)infer(*argument, false);
+        return ValueType::None;
+    }
+    if (path == "runtime.shutdown") {
+        if (!expr.args.empty()) throw SnakeError(ErrorKind::Runtime, expr.location, "runtime.shutdown expected 0 arguments.");
+        return ValueType::None;
+    }
+    if (path == "health.status") {
+        if (!expr.args.empty()) throw SnakeError(ErrorKind::Runtime, expr.location, "health.status expected 0 arguments.");
+        return ValueType::Dict;
     }
     if (path == "args.count") {
         if (!expr.args.empty()) throw SnakeError(ErrorKind::Runtime, expr.location, "args.count expected 0 arguments.");
@@ -945,8 +1129,19 @@ ValueType SemanticAnalyzer::inferDictionaryCall(const MemberExpr& member, const 
         return ValueType::None;
     }
     if (member.member == "get") {
-        requireCount(1);
+        if (expr.args.empty() || expr.args.size() > 2) {
+            throw SnakeError(ErrorKind::Runtime, expr.location,
+                             "dict.get expected a key and optional fallback= value.");
+        }
         requireKey();
+        if (expr.args.size() == 2) {
+            const auto* fallback = dynamic_cast<const NamedArgumentExpr*>(expr.args[1].get());
+            if (!fallback || fallback->name != "fallback") {
+                throw SnakeError(ErrorKind::Syntax, expr.args[1]->location,
+                                 "dict.get accepts its second argument as fallback=.");
+            }
+            return infer(*fallback->value, false);
+        }
         return ValueType::None;
     }
     if (member.member == "contains" || member.member == "remove") {
@@ -1206,11 +1401,39 @@ ValueType SemanticAnalyzer::typeForBuiltinCall(const std::string& path, const Ca
         {"render3d.keyDown", ValueType::Bool}, {"render3d.mouseX", ValueType::Float}, {"render3d.mouseY", ValueType::Float},
         {"render3d.deltaTime", ValueType::Float},
         {"json.parse", ValueType::None}, {"json.stringify", ValueType::Str},
+        {"dict.from_object", ValueType::Dict}, {"object.from_dict", ValueType::Object},
         {"net.http.get", ValueType::Object}, {"net.http.post", ValueType::Object},
-        {"net.http.start_get", ValueType::Int}, {"net.http.start_post", ValueType::Int},
+        {"net.http.request", ValueType::Native},
+        {"net.http.start_get", ValueType::Native}, {"net.http.start_post", ValueType::Native},
+        {"net.http.start_put", ValueType::Native}, {"net.http.start_patch", ValueType::Native},
+        {"net.http.start_delete", ValueType::Native},
         {"net.http.is_done", ValueType::Bool}, {"net.http.result", ValueType::Object},
-        {"net.http.cancel", ValueType::None},
+        {"net.http.cancel", ValueType::None}, {"net.http.mock", ValueType::None},
+        {"net.http.start_get_stream", ValueType::Native},
+        {"net.url.build", ValueType::Str},
+        {"sqlite.open", ValueType::Native}, {"storage.kv_open", ValueType::Native},
+        {"storage.json_file", ValueType::Native}, {"cache.create", ValueType::Native},
+        {"discord.client", ValueType::Native}, {"discord.mock_client", ValueType::Native},
+        {"discord.command_router", ValueType::Native}, {"discord.guild_config", ValueType::Native},
+        {"discord.webhook.send", ValueType::Native},
+        {"discord.verify_interaction", ValueType::Bool},
+        {"config.load", ValueType::Dict}, {"runtime.on_shutdown", ValueType::None},
+        {"runtime.shutdown", ValueType::None}, {"process.on_signal", ValueType::None},
+        {"health.set_check", ValueType::None}, {"health.status", ValueType::Dict},
+        {"log.set_level", ValueType::None}, {"log.set_format", ValueType::None},
+        {"log.debug", ValueType::None}, {"log.info", ValueType::None},
+        {"log.warn", ValueType::None}, {"log.error", ValueType::None},
+        {"metrics.increment", ValueType::None}, {"metrics.gauge", ValueType::None},
+        {"metrics.snapshot", ValueType::Dict}, {"process.pid", ValueType::Int},
+        {"process.uptime", ValueType::Float},
+        {"http_server.create", ValueType::Native}, {"http_server.response", ValueType::Native},
+        {"http_server.text_response", ValueType::Native},
+        {"http_server.json_response", ValueType::Native}, {"http_server.stream_response", ValueType::Native},
+        {"events.on", ValueType::None}, {"events.emit", ValueType::Int},
+        {"scheduler.every", ValueType::Int}, {"scheduler.cron", ValueType::Int},
+        {"scheduler.cancel", ValueType::Bool}, {"scheduler.clear", ValueType::None},
         {"net.websocket.connect", ValueType::Int}, {"net.websocket.is_open", ValueType::Bool},
+        {"net.websocket.start_connect", ValueType::Native},
         {"net.websocket.send_text", ValueType::None}, {"net.websocket.send_binary", ValueType::None},
         {"net.websocket.receive", ValueType::Object}, {"net.websocket.close", ValueType::None},
         {"fail", ValueType::None},
@@ -1274,6 +1497,8 @@ ValueType SemanticAnalyzer::typeForBuiltinCall(const std::string& path, const Ca
 bool SemanticAnalyzer::isKnownNamespace(const std::string& name) const {
     static const std::unordered_set<std::string> names = {
         "console", "cpu", "math", "file", "time", "system", "input", "audio", "render2d", "render3d", "json", "net", "task", "args", "env", "assert",
+        "sqlite", "storage", "cache", "discord", "config", "log", "runtime", "health",
+        "metrics", "process", "http_server", "events", "scheduler",
         "Key", "MouseButton", "GamepadButton"
     };
     return names.contains(name);
@@ -1285,7 +1510,8 @@ bool SemanticAnalyzer::isConstructor(const std::string& name) const {
 }
 
 bool SemanticAnalyzer::isTypeName(const std::string& name) const {
-    return isConstructor(name) || name == "void" || name == "none" || name == "error" || enums_.contains(name);
+    return isConstructor(name) || name == "void" || name == "none" || name == "error" ||
+           name == "native" || enums_.contains(name);
 }
 
 std::optional<std::size_t> SemanticAnalyzer::tupleArity(

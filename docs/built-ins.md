@@ -1,4 +1,23 @@
-# Snake Built-ins 0.1.2
+# Snake Built-ins 0.1.3
+
+## 0.1.3 Server And Automation Namespaces
+
+- `task`: `await`, `await_all`, `await_any`, `sleep`, `timer`, `cancel`,
+  `on_cancel`, `supervise`, `worker_count`, `start`, `poll`, and `run`.
+- `net.http`: request builder, CRUD start functions, test mocks, and buffered
+  `start_get_stream`; responses provide `ok`, `json`, and `events`.
+- `net.websocket`: awaitable connect plus callback/native socket methods.
+- `sqlite`, `storage`, `cache`: database, local state, and process cache.
+- `discord`: clients/mocks, router, guild config, webhooks, and interaction
+  signature verification.
+- `config`, `log`, `runtime`, `health`, `process`, `metrics`: production runtime
+  operations.
+- `http_server`, `events`, `scheduler`: services, deterministic events, and
+  interval/cron work.
+
+Native resources expose methods through values, so completions such as
+`request.json_body`, `response.json`, `db.query`, `socket.on_message`, and
+`server.route` are documented in the focused runtime guides.
 
 Snake has no import statement. Built-ins are grouped by namespace.
 
@@ -277,7 +296,8 @@ net.websocket.close(socket)
 ```
 
 Messages expose `kind`, `text`, and integer-byte `data`. Receive is synchronous
-in 0.1.2 and cannot run inside a cooperative task.
+The legacy synchronous receive cannot run inside a cooperative task. Use
+`socket.start_receive()` and `task.await(...)` instead.
 
 ## Cooperative tasks
 

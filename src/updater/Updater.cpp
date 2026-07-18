@@ -27,7 +27,7 @@ namespace snake {
 namespace {
 
 constexpr const char* kDefaultUpdateMetadataUrl =
-    "https://raw.githubusercontent.com/choomploow-byte/snake/main/updater/latest-windows-x64.metadata";
+    "https://github.com/choomploow-byte/snake/releases/latest/download/latest-windows-x64.metadata";
 
 std::string trim(std::string text) {
     const auto left = std::find_if_not(text.begin(), text.end(), [](unsigned char ch) { return std::isspace(ch); });

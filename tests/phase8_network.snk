@@ -1,0 +1,59 @@
+state = object()
+state.status = int(0)
+state.ok = false
+state.name = str("")
+state.first = str("")
+
+fn request_worker() -> void then:
+    request = net.http.request(str("POST"), str("https://mock.snake.test/users"))
+    request.header(str("X-Snake-Test"), str("yes"))
+    request.query(str("page"), int(2))
+    payload = dict()
+    payload.set(str("name"), str("Ada"))
+    request.json_body(payload)
+    request.timeout(int(5000))
+    request.retry(int(2), float(0.001), allow_unsafe = true)
+    response = task.await(request.send())
+    state.status = response.status
+    state.ok = response.ok()
+    state.name = response.json().get(str("name"))
+
+fn wrappers_worker() -> void then:
+    first = net.http.start_put(str("https://mock.snake.test/put"), dict(), int(5000))
+    second = net.http.start_delete(str("https://mock.snake.test/delete"), dict(), int(5000))
+    state.first = task.await_any(list(first, second)).body
+    results = task.await_all(list(first, second))
+    assert(list.length(results) == int(2))
+
+fn test_http_builder_mock_and_json_response() -> void then:
+    mock_response = object()
+    mock_response.status = int(201)
+    mock_response.headers = dict()
+    mock_response.body = str("{\"name\":\"Ada\"}")
+    net.http.mock(str("https://mock.snake.test/users*"), mock_response)
+    handle = task.start(request_worker)
+    task.run()
+    assert(task.is_done(handle))
+    assert(state.status == int(201))
+    assert(state.ok)
+    assert(state.name == str("Ada"))
+
+fn test_http_crud_wrappers_and_url_builder() -> void then:
+    put_response = object()
+    put_response.status = int(200)
+    put_response.headers = dict()
+    put_response.body = str("put")
+    delete_response = object()
+    delete_response.status = int(204)
+    delete_response.headers = dict()
+    delete_response.body = str("delete")
+    net.http.mock(str("https://mock.snake.test/put"), put_response)
+    net.http.mock(str("https://mock.snake.test/delete"), delete_response)
+    handle = task.start(wrappers_worker)
+    task.run()
+    assert(task.is_done(handle))
+    assert(state.first == str("put") or state.first == str("delete"))
+    query = dict()
+    query.set(str("name"), str("Snake Bot"))
+    built = net.url.build(str("https://example.com"), list(str("api"), str("users/42")), query)
+    assert(built == str("https://example.com/api/users%2F42?name=Snake%20Bot"))

@@ -69,6 +69,15 @@ Value Value::error(std::string message, std::string category, std::string file,
                  ErrorValue{std::move(message), std::move(category), std::move(file), line, column}};
 }
 
+Value Value::native(std::shared_ptr<NativeResource> resource) {
+    return Value{ValueType::Native, std::move(resource)};
+}
+
+std::optional<Value> NativeResource::property(std::string_view,
+                                              const SourceLocation&) const {
+    return std::nullopt;
+}
+
 bool Value::isNumeric() const {
     return type == ValueType::Int || type == ValueType::Float;
 }
@@ -89,6 +98,7 @@ bool Value::isTruthy() const {
     case ValueType::Enum: return true;
     case ValueType::Function: return true;
     case ValueType::Error: return true;
+    case ValueType::Native: return static_cast<bool>(std::get<std::shared_ptr<NativeResource>>(data));
     }
     return false;
 }
@@ -187,6 +197,10 @@ std::string Value::display() const {
         return "<function " + std::get<FunctionValue>(data).name + ">";
     case ValueType::Error:
         return std::get<ErrorValue>(data).message;
+    case ValueType::Native: {
+        const auto& resource = std::get<std::shared_ptr<NativeResource>>(data);
+        return resource ? "<" + resource->kind() + ">" : "<closed native resource>";
+    }
     }
     return {};
 }
@@ -207,6 +221,7 @@ std::string typeName(ValueType type) {
     case ValueType::Enum: return "enum";
     case ValueType::Function: return "fn";
     case ValueType::Error: return "error";
+    case ValueType::Native: return "native";
     }
     return "unknown";
 }
@@ -222,6 +237,7 @@ ValueType typeFromName(const std::string& name) {
     if (name == "tuple") return ValueType::Tuple;
     if (name == "object" || name == "map") return ValueType::Object;
     if (name == "error") return ValueType::Error;
+    if (name == "native") return ValueType::Native;
     return ValueType::None;
 }
 
@@ -271,6 +287,9 @@ bool valuesEqual(const Value& left, const Value& right) {
         return l.category == r.category && l.message == r.message && l.file == r.file &&
                l.line == r.line && l.column == r.column;
     }
+    case ValueType::Native:
+        return std::get<std::shared_ptr<NativeResource>>(left.data) ==
+               std::get<std::shared_ptr<NativeResource>>(right.data);
     }
     return false;
 }

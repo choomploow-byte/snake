@@ -13,7 +13,7 @@ assets=assets/**
 window_width=800
 window_height=600
 build=debug
-snake_version=0.1.2
+snake_version=0.1.3
 ```
 
 Fields:

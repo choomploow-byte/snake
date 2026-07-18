@@ -10,7 +10,7 @@
   <header class="hero">
     <img src="../../assets/branding/snake-documentation.png" alt="Snake logo" class="brand">
     <div>
-      <p class="eyebrow">Snake 0.1.2</p>
+      <p class="eyebrow">Snake 0.1.3</p>
       <h1>Snake Documentation</h1>
       <p class="lead">Offline documentation for the Snake language, interpreter, formatter, editor integrations, and Windows installation.</p>
       <label class="search">
@@ -25,6 +25,13 @@
       <nav id="toc" aria-label="Documentation sections"></nav>
     </aside>
     <article id="content">
+      <section data-title="Version 0.1.3">
+        <h2>Version 0.1.3</h2>
+        <p>Snake 0.1.3 ships Phases 7 through 12: one generalized awaitable runtime; HTTP builders and callback WebSockets; SQLite, KV, JSON-file, and cache storage; Discord bot foundations; config, structured logs, shutdown, health, and metrics; plus an HTTP server, Ed25519 webhooks, cron, deterministic events, and SSE.</p>
+        <p>The setup wizard installs the interpreter, Snake IDE, offline docs, examples, PATH command, file associations, shortcuts, and Snake Language Support 0.1.3 for VS Code.</p>
+        <p>Redis, provider-specific OAuth, external secrets managers, templating, and deployment/process supervision are explicitly not part of 0.1.3.</p>
+      </section>
+
       <section data-title="Version 0.1.2">
         <h2>Version 0.1.2</h2>
         <p>Snake 0.1.2 brings the complete Phase 3 through Phase 6 toolchain into one release: native game input/audio/assets, multi-file projects and portable builds, dictionaries and tuples, JSON and networking, cooperative tasks and headless execution, plus native LSP and DAP editor services.</p>
@@ -165,7 +172,7 @@ render2d.present()</code></pre>
 name=My Game
 entry=main.snk
 assets=assets
-snake_version=0.1.2</code></pre>
+snake_version=0.1.3</code></pre>
       </section>
 
       <section data-title="Dictionaries Tuples JSON">
@@ -184,16 +191,28 @@ encoded = json.stringify(settings, true)</code></pre>
 
       <section data-title="Tasks Networking Headless">
         <h2>Tasks, Networking, And Headless Programs</h2>
-        <p>Cooperative tasks run on the interpreter thread. Asynchronous HTTP work uses a bounded native worker pool, while Snake tasks suspend with <code>task.await_http</code>.</p>
+        <p>Cooperative tasks run on one interpreter loop. HTTP, WebSockets, SQLite, and timers share a bounded native worker pool, while Snake tasks suspend with <code>task.await</code>. Use <code>task.sleep</code> inside tasks; <code>time.wait</code> blocks the entire loop.</p>
         <pre><code>fn download() -&gt; void then:
     request = net.http.start_get(str("https://example.com"), dict(), int(10000))
-    task.await_http(request)
-    response = net.http.result(request)
+    response = task.await(request)
     console.print(response.status)
 
 handle = task.start(download)
 task.run()</code></pre>
         <p>Use <code>SNK run bot.snk --headless -- arguments</code> for bots and command-line tools. Scripts can read values through <code>args</code> and read-only process environment access through <code>env</code>.</p>
+      </section>
+
+      <section data-title="Servers Storage Discord Automation">
+        <h2>Servers, Storage, Discord, And Automation</h2>
+        <pre><code>fn health_route(request: native) -&gt; native then:
+    return http_server.json_response(int(200), health.status())
+
+server = http_server.create()
+server.route(str("GET"), str("/health"), health_route)
+server.listen(int(8080))
+scheduler.every(float(3600.0), hourly_job)
+task.run()</code></pre>
+        <p>Route callbacks, WebSocket callbacks, Discord events, scheduled jobs, and <code>events.emit</code> handlers all execute on the same deterministic Snake loop. SQLite and native blocking operations use the shared worker pool when started asynchronously.</p>
       </section>
 
       <section data-title="Formatting">

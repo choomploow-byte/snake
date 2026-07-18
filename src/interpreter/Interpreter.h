@@ -1,6 +1,7 @@
 #pragma once
 
 #include "ast/Stmt.h"
+#include "automation/AutomationRuntime.h"
 #include "builtins/Builtins.h"
 #include "runtime/Environment.h"
 
@@ -48,11 +49,16 @@ public:
     std::ostream& errors() { return errorOutput_; }
 
     Value callUserFunction(const std::string& name, const std::vector<Value>& args, const SourceLocation& location);
+    Value callFunctionValue(const Value& function, const std::vector<Value>& args,
+                            const SourceLocation& location);
+    Value runTestFunction(const std::string& name, const SourceLocation& location);
     std::vector<std::string> knownNames() const;
     bool interrupted() const;
     void setProjectContext(std::filesystem::path root, std::filesystem::path assetRoot);
     void setScriptArguments(std::vector<std::string> arguments);
     void setHeadless(bool headless, bool allowAudio = false);
+    void setTestMode(bool enabled) { testMode_ = enabled; }
+    bool testMode() const { return testMode_; }
     bool headless() const { return headless_; }
     bool headlessAudioAllowed() const { return headlessAudioAllowed_; }
     bool executingTask() const { return executingTask_; }
@@ -62,6 +68,8 @@ public:
     std::size_t debugCallDepth() const { return callFrames_.size(); }
     std::filesystem::path resolveAssetPath(const std::filesystem::path& path,
                                            const SourceLocation& location) const;
+    std::filesystem::path resolveDataPath(const std::filesystem::path& path,
+                                          const SourceLocation& location) const;
 
 private:
     void executeStmt(const Stmt& stmt);
@@ -74,15 +82,21 @@ private:
     void executeFor(const ForStmt& stmt);
     void executeTryCatch(const TryCatchStmt& stmt);
     void executeFunctionDeclaration(const FunctionStmt& stmt);
-    void checkInterrupted(const SourceLocation& location) const;
+    void checkInterrupted(const SourceLocation& location);
+    void runShutdownHandlers(const SourceLocation& location);
 
     Value evaluateUnary(const UnaryExpr& expr);
     Value evaluateBinary(const BinaryExpr& expr);
     Value applyBinary(BinaryOp op, const Value& left, const Value& right, const SourceLocation& location) const;
     Value evaluateCall(const CallExpr& expr);
     Value evaluateDictionaryCall(const MemberExpr& member, const CallExpr& expr, Value receiver);
+    Value evaluateNativeCall(const MemberExpr& member, const CallExpr& expr, Value receiver);
     Value evaluateProcessLookup(const CallExpr& expr, bool environmentVariable);
+    Value evaluateConfigLoad(const CallExpr& expr);
+    Value evaluateOperationsCall(const std::string& path, const CallExpr& expr);
+    Value evaluateAutomationCall(const std::string& path, const CallExpr& expr);
     Value evaluateTaskCall(const std::string& path, const CallExpr& expr);
+    bool pumpScheduledJobs(const SourceLocation& location);
     bool pollTasks(const SourceLocation& location, bool drain);
     Value evaluateConsoleInput(const CallExpr& expr);
     LookingForSpec parseLookingForSpec(const CallExpr& expr);
@@ -110,18 +124,43 @@ private:
     std::vector<std::string> scriptArguments_;
     bool headless_ = false;
     bool headlessAudioAllowed_ = false;
+    bool testMode_ = false;
+    std::vector<Value> shutdownHandlers_;
+    std::unordered_map<std::string, std::vector<Value>> signalHandlers_;
+    std::unordered_map<std::string, Value> healthChecks_;
+    std::unordered_map<std::string, std::vector<Value>> eventHandlers_;
+    struct ScheduledJob {
+        std::int64_t id = 0;
+        Value function;
+        bool cron = false;
+        double intervalSeconds = 0.0;
+        std::chrono::steady_clock::time_point next;
+        automation::CronSchedule schedule;
+        std::int64_t lastCronMinute = -1;
+    };
+    std::vector<ScheduledJob> scheduledJobs_;
+    std::int64_t nextScheduledJobId_ = 1;
+    bool shutdownRequested_ = false;
+    bool shutdownHandlersRan_ = false;
     struct CooperativeTask {
         std::int64_t id = 0;
         const FunctionStmt* function = nullptr;
         std::size_t statement = 0;
         std::chrono::steady_clock::time_point wake;
         Environment environment;
+        Environment initialEnvironment;
+        std::vector<std::string> cancelHandlers;
+        int maxRestarts = 0;
+        int restartCount = 0;
+        double backoffSeconds = 0.0;
         bool done = false;
         bool cancelled = false;
     };
     std::unordered_map<std::int64_t, CooperativeTask> tasks_;
     std::int64_t nextTaskId_ = 1;
     bool executingTask_ = false;
+    std::int64_t currentTaskId_ = 0;
+    std::vector<std::int64_t> activeTaskIds_;
     DebugObserver* debugObserver_ = nullptr;
     std::vector<RuntimeDebugFrame> callFrames_;
 };

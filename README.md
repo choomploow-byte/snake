@@ -1,32 +1,28 @@
 # Snake
 
 Snake is a standalone programming language implemented directly in C++20.
-Version 0.1.2 targets Windows 10 and Windows 11, 64-bit, and builds a native
+Version 0.1.3 targets Windows 10 and Windows 11, 64-bit, and builds a native
 `SNK.exe`.
 
 The project version is stored in the root `VERSION` file and is used by CMake and `SNK --version`.
 
-## Version 0.1.2
+## Version 0.1.3
 
-Snake 0.1.2 expands the original interpreter into a complete Windows language
+Snake 0.1.3 expands the original interpreter into a server and automation capable Windows language
 toolchain:
 
-- Typed input validation, compound assignment, general string joining, objects,
-  enums, constants, loops, catchable errors, native tests, and rich diagnostics.
-- Frame-snapshot keyboard/mouse/controller input, stable delta time, PNG/BMP
-  sprites, TTF text, OBJ models, WAV/MP3 audio, collision helpers, and an
-  expanded math/string/list library.
-- Deterministic multi-file projects, project-relative assets, portable project
-  builds, insertion-ordered dictionaries, immutable tuples, and destructuring.
-- Bounded UTF-8 JSON, native HTTP and WebSockets, cooperative tasks, headless
-  execution, script arguments, and read-only environment access.
-- Runtime inspection, a native DAP debugger, native LSP diagnostics, and a VS
-  Code extension with formatting, completions, hovers, navigation, snippets,
-  breakpoints, stepping, call stacks, and expandable values.
-- A repaired per-user setup wizard that installs the interpreter, IDE, docs,
-  examples, PATH command, file association, shortcuts, and VS Code extension.
+- One awaitable model for HTTP, WebSockets, SQLite, and timers, with concurrent
+  waits, cancellation cleanup, supervision, and event-loop-aware sleep.
+- HTTP CRUD and request builders, callback WebSockets, SQLite, atomic KV/JSON
+  files, TTL cache, and a testable Discord bot framework.
+- Config loading, structured logging, graceful shutdown, health checks,
+  process signals, metrics, async tests, and generated API documentation.
+- A loopback-capable HTTP/REST server, Ed25519 Discord webhook verification,
+  deterministic events, interval/cron scheduling, and SSE production/consumption.
+- The existing graphics, projects, LSP, DAP, formatter, Snake IDE, setup wizard,
+  PATH command, file association, and VS Code integration remain included.
 
-See [the 0.1.2 release notes](docs/release-notes-0.1.2.md) and the focused guides
+See [the 0.1.3 release notes](docs/release-notes-0.1.3.md) and the focused guides
 under `docs` for complete APIs, examples, limits, and verification details.
 
 ## Build
@@ -113,7 +109,7 @@ cmake --build build --config Release --target SnakeSetup
 The output is:
 
 ```text
-build\Release\Snake-Setup-0.1.2-Windows-x64.exe
+build\Release\Snake-Setup-0.1.3-Windows-x64.exe
 ```
 
 The setup wizard installs `SNK.exe`, `SnakeIDE.exe`, offline docs, examples, branding assets, updater metadata, Start menu shortcuts, `.snk` file association, and the VS Code extension when VS Code is installed. It adds the install folder to the user PATH so `SNK` works in new cmd and PowerShell windows from any directory.
@@ -135,6 +131,8 @@ Other complete guides:
 - `docs\json.md`: JSON mappings, limits, and errors
 - `docs\tasks.md`: cooperative scheduling and async HTTP waits
 - `docs\networking.md`: HTTP, WebSockets, TLS, limits, and benchmark method
+- `docs\server-runtime.md`: HTTP services, webhooks, events, scheduling, health, and operations
+- `docs\storage-discord.md`: SQLite, local persistence, cache, and Discord bots
 - `docs\debugging.md`: runtime inspection and native DAP debugging
 - `docs\vscode.md`: installation, LSP editing, formatting, and launch profiles
 

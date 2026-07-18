@@ -21,3 +21,8 @@ Expected:
 Invalid programs return a non-zero process exit code. Unexpected C++ exception details are not exposed to Snake programs.
 
 File I/O, future network/JSON operations, and `fail(...)` are catchable with `try`/`catch`. Static diagnostics and programming/runtime errors are deliberately uncatchable. See `error-handling.md`.
+
+New subsystem categories use one shared vocabulary: `network`, `timeout`,
+`json`, `validation`, `storage`, `cancelled`, `discord_api`, and
+`rate_limited`. Explicit `fail(...)` remains `explicit_failure`. Category text
+is available as `err.category` in every catch block.

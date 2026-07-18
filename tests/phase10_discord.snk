@@ -1,0 +1,85 @@
+bot = discord.mock_client()
+router = discord.command_router(str("!"))
+events_seen = object()
+events_seen.count = int(0)
+
+fn ping_command(message: object, command_args: list) -> void then:
+    bot.reply(message, str("Pong!"))
+
+fn route_message(message: object) -> void then:
+    router.dispatch(message)
+
+fn count_event(payload: object) -> void then:
+    events_seen.count += int(1)
+
+router.add(str("ping"), ping_command)
+bot.on_message_create(route_message)
+bot.on_reaction_add(count_event)
+bot.on_reaction_remove(count_event)
+bot.on_guild_member_add(count_event)
+bot.on_guild_member_remove(count_event)
+bot.on_interaction_create(count_event)
+
+fn test_mock_bot_command_router_and_reply_recording() -> void then:
+    message = object()
+    message.content = str("!ping now")
+    message.channel_id = str("channel-1")
+    message.id = str("message-1")
+    bot.emit(str("message_create"), message)
+    sent = bot.sent_messages()
+    assert(list.length(sent) == int(1))
+    matched = false
+    for item in sent then:
+        matched = item.kind == str("reply") and item.target == str("channel-1") and item.text == str("Pong!")
+    assert(matched)
+
+fn test_mock_bot_events_interactions_and_slash_commands() -> void then:
+    event = object()
+    event.name = str("payload")
+    bot.emit(str("reaction_add"), event)
+    bot.emit(str("reaction_remove"), event)
+    bot.emit(str("guild_member_add"), event)
+    bot.emit(str("guild_member_remove"), event)
+    interaction = object()
+    interaction.id = str("interaction-1")
+    interaction.token = str("mock-token")
+    interaction.command_name = str("roll")
+    bot.emit(str("interaction_create"), interaction)
+    bot.respond(interaction, str("You rolled a 4"))
+    assert(events_seen.count == int(5))
+
+    option = dict()
+    option.set(str("name"), str("sides"))
+    option.set(str("description"), str("Number of sides"))
+    option.set(str("type"), str("int"))
+    bot.register_slash_command(str("roll"), str("Roll a die"), list(option))
+    commands = bot.registered_commands()
+    assert(list.length(commands) == int(1))
+    normalized = false
+    for command in commands then:
+        options = command.get(str("options"))
+        for item in options then:
+            normalized = item.get(str("type")) == int(4)
+    assert(normalized)
+
+fn test_per_guild_configuration() -> void then:
+    backing = cache.create(int(50), float(60.0))
+    guilds = discord.guild_config(backing)
+    guilds.set(str("guild-a"), str("prefix"), str("?"))
+    guilds.set(str("guild-b"), str("prefix"), str("$"))
+    assert(guilds.get(str("guild-a"), str("prefix"), fallback = str("!")) == str("?"))
+    assert(guilds.get(str("guild-b"), str("prefix"), fallback = str("!")) == str("$"))
+    assert(guilds.get(str("guild-c"), str("prefix"), fallback = str("!")) == str("!"))
+
+    database = sqlite.open(str(":memory:"))
+    sqlite_guilds = discord.guild_config(database)
+    sqlite_guilds.set(str("guild-a"), str("enabled"), bool(true))
+    assert(sqlite_guilds.get(str("guild-a"), str("enabled"), fallback = bool(false)))
+
+    file.delete(str("phase10-guild-config.json"))
+    json_store = storage.json_file(str("../phase10-guild-config.json"))
+    json_guilds = discord.guild_config(json_store)
+    json_guilds.set(str("guild-a"), str("channel"), str("general"))
+    assert(json_guilds.get(str("guild-a"), str("channel"), fallback = str("none")) == str("general"))
+    json_store.close()
+    file.delete(str("phase10-guild-config.json"))

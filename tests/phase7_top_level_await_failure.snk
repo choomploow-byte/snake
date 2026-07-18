@@ -1,0 +1,4 @@
+fn task_only() -> void then:
+    result = task.await(task.timer(float(0.001), str("done")))
+
+task_only()

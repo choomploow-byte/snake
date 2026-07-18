@@ -1,43 +1,59 @@
 # Networking
 
-Snake networking uses Windows WinHTTP with normal operating-system proxy behavior and certificate validation. TLS verification is never disabled by the API.
+Snake networking uses Windows WinHTTP with operating-system proxy behavior and
+certificate validation enabled. APIs do not expose a switch to disable TLS
+verification.
 
-## HTTP
-
-```snake
-headers = dict()
-headers.set(str("accept"), str("application/json"))
-
-response = net.http.get(str("https://example.com/data"), headers, int(10000))
-console.print(response.status)
-console.print(response.body)
-console.print(response.headers.get(str("content-type")))
-```
-
-`net.http.get(url, headers=dict(), timeout_ms=10000)` and `net.http.post(url, body, headers=dict(), timeout_ms=10000)` return an object with `status`, `headers`, and `body`. Header names are normalized to lowercase. Response bodies are capped at 8 MiB. Timeouts are from 1 through 300,000 milliseconds.
-
-Asynchronous HTTP uses a lazy fixed pool of four workers, a maximum pending queue of 128, and at most 1,024 retained handles. It never creates one thread per request:
+## HTTP Client
 
 ```snake
-request = net.http.start_get(url, dict(), int(10000))
-task.await_http(request)
-response = net.http.result(request)
+request = net.http.request(str("POST"), str("https://api.example.com/messages"))
+request.bearer_auth(token)
+request.json_body(payload)
+request.timeout(int(5000))
+request.retry(int(3), float(0.5), allow_unsafe=bool(true))
+response = task.await(request.send())
 ```
 
-The corresponding functions are `start_get`, `start_post`, `is_done`, `result`, and `cancel`. `result` consumes its handle. Cancellation prevents delivery of a result; a request already inside WinHTTP finishes or reaches its timeout before its native resources are released. Direct IOCP integration is not claimed in this release; WinHTTP owns the transport, while Snake bounds submission and worker concurrency.
+Builders support `header`, `query`, `json_body`, `form_body`, `timeout`,
+`retry`, `basic_auth`, and `bearer_auth`. Responses expose `status`, `headers`,
+`body`, `ok()`, `json()`, and `events()`. The default timeout is 10 seconds and
+response bodies are capped at 8 MiB. GET, PUT, and DELETE may retry by default;
+POST and PATCH require `allow_unsafe=true` because replay can duplicate effects.
+
+Convenience awaitables are `start_get`, `start_post`, `start_put`,
+`start_patch`, and `start_delete`. `net.url.build` percent-encodes path and query
+components. `net.http.mock(pattern, response)` is accepted only during
+`SNK test`.
+
+`net.http.start_get_stream` returns the same awaitable and `response.events()`
+parses bounded server-sent-event payloads into dictionaries with `name` and
+`data`. Version 0.1.3 buffers the bounded response before exposing events; it
+does not provide an unbounded, permanently open SSE iterator.
 
 ## WebSockets
 
-The API is `net.websocket.connect`, `is_open`, `send_text`, `send_binary`, `receive`, and `close`. A received message is an object with `kind` (`text`, `binary`, or `close`), `text`, and `data`. Binary data is a list of integer bytes. Messages default to a 1 MiB cap; callers may pass a receive cap up to 16 MiB. WinHTTP handles protocol ping/pong frames internally. `close` performs the WebSocket close handshake and native handles are released at shutdown.
-
-WebSocket receive is synchronous in this version and is therefore rejected inside cooperative tasks. HTTP and WebSocket failures are catchable `network` errors.
-
-## Benchmarking
-
-Run:
-
-```powershell
-powershell -ExecutionPolicy Bypass -File tools\benchmark-network.ps1 -Requests 100 -Concurrency 8
+```snake
+socket = task.await(net.websocket.start_connect(url, int(10000)))
+socket.on_message(show_message)
+socket.on_close(show_close)
+socket.set_max_payload(int(1048576))
+socket.set_heartbeat(float(30.0))
+socket.send_text(str("hello"))
 ```
 
-The harness reports Snake version, Release mode, Windows and CPU, request count, concurrency, throughput, p50/p95/p99 wall latency, peak process memory, total CPU time, and the procedure. It includes interpreter process startup and is a repeatable end-to-end CLI benchmark, not a claim about in-process server capacity.
+Callbacks fire only while Snake pumps its event loop, never from a native worker
+thread. Text and binary messages are distinct; received messages expose `text`
+and `bytes`. `start_receive()` also returns an awaitable. `close(code, reason)`
+performs a graceful close.
+
+WinHTTP handles incoming protocol ping/pong internally and does not expose a
+client ping-frame send API. Snake's heartbeat setting therefore enforces a
+liveness/grace timer and closes an inactive socket; it does not claim to emit a
+raw ping frame. The optional `on_pong` callback is reserved for transports that
+can expose pong delivery and is not fired by the WinHTTP backend.
+
+HTTP integration tests cover a real local server, timeout, large payload,
+interrupted response, CRUD methods, and concurrent requests. HTTPS certificate
+validation uses the Windows default and was not tested against a dedicated
+invalid-certificate fixture in this release.

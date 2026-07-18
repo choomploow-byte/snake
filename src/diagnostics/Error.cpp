@@ -5,8 +5,10 @@
 
 namespace snake {
 
-SnakeError::SnakeError(ErrorKind kind, SourceLocation location, std::string message)
-    : std::runtime_error(std::move(message)), kind_(kind), location_(std::move(location)) {}
+SnakeError::SnakeError(ErrorKind kind, SourceLocation location, std::string message,
+                       std::string category)
+    : std::runtime_error(std::move(message)), kind_(kind), location_(std::move(location)),
+      category_(category.empty() ? errorKindCategory(kind) : std::move(category)) {}
 
 std::string errorKindTitle(ErrorKind kind) {
     switch (kind) {

@@ -1,9 +1,9 @@
 format=snake-release-v1
-version=0.1.2
+version=0.1.3
 platform=Windows
 architecture=x64
-installer_url=https://github.com/choomploow-byte/snake/releases/download/v0.1.2/Snake-Setup-0.1.2-Windows-x64.exe
-installer_sha256=45e48b6b9302f88decb04f035b03ecb2d89aece51c56fb5b662d413af2f3b540
-vsix_url=https://github.com/choomploow-byte/snake/releases/download/v0.1.2/snake-language-0.1.2.vsix
-vsix_sha256=a195040b6b23c40576c50f61052937907f6db39e60326dba8af758ca7e5393d2
-release_notes_url=https://github.com/choomploow-byte/snake/releases/tag/v0.1.2
+installer_url=https://github.com/choomploow-byte/snake/releases/download/v0.1.3/Snake-Setup-0.1.3-Windows-x64.exe
+installer_sha256=a3e60d9cf19bb83a485c8027c7244738e92501e54515ce029f555fe318d4be38
+vsix_url=https://github.com/choomploow-byte/snake/releases/download/v0.1.3/snake-language-0.1.3.vsix
+vsix_sha256=91a65dcf98f6886119707207cf5a0b9609cd2e9b2a07b797ed0e98596e659aac
+release_notes_url=https://github.com/choomploow-byte/snake/releases/tag/v0.1.3

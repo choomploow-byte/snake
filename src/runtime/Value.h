@@ -1,13 +1,21 @@
 #pragma once
 
+#include "diagnostics/SourceLocation.h"
+
 #include <cstdint>
 #include <map>
 #include <memory>
+#include <optional>
 #include <string>
+#include <string_view>
+#include <unordered_map>
 #include <variant>
 #include <vector>
 
 namespace snake {
+
+class Interpreter;
+struct NativeResource;
 
 enum class ValueType {
     None,
@@ -23,7 +31,8 @@ enum class ValueType {
     LookingFor,
     Enum,
     Function,
-    Error
+    Error,
+    Native
 };
 
 struct RangeValue {
@@ -63,7 +72,8 @@ struct Value {
     using Storage = std::variant<std::monostate, bool, std::int64_t, double, std::string,
                                  std::shared_ptr<ValueList>, std::shared_ptr<ValueDictionary>,
                                  std::shared_ptr<TupleValue>, std::shared_ptr<ValueObject>,
-                                 RangeValue, LookingForValue, EnumValue, FunctionValue, ErrorValue>;
+                                 RangeValue, LookingForValue, EnumValue, FunctionValue, ErrorValue,
+                                 std::shared_ptr<NativeResource>>;
 
     ValueType type = ValueType::None;
     Storage data;
@@ -84,11 +94,25 @@ struct Value {
     static Value function(std::string name);
     static Value error(std::string message, std::string category, std::string file,
                        std::int64_t line, std::int64_t column);
+    static Value native(std::shared_ptr<NativeResource> resource);
 
     bool isNumeric() const;
     bool isTruthy() const;
     std::string typeName() const;
     std::string display() const;
+};
+
+using NamedValues = std::unordered_map<std::string, Value>;
+
+struct NativeResource {
+    virtual ~NativeResource() = default;
+    virtual std::string kind() const = 0;
+    virtual Value invoke(Interpreter& interpreter, std::string_view method,
+                         const std::vector<Value>& args, const NamedValues& named,
+                         const SourceLocation& location) = 0;
+    virtual std::optional<Value> property(std::string_view name,
+                                          const SourceLocation& location) const;
+    virtual void close() noexcept {}
 };
 
 struct ValueDictionary {

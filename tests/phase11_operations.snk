@@ -1,0 +1,68 @@
+shutdown_state = object()
+shutdown_state.order = str("")
+
+fn healthy_database() -> bool then:
+    return true
+
+fn signal_notice() -> void then:
+    shutdown_state.order = shutdown_state.order ++ str("S")
+
+fn shutdown_first() -> void then:
+    shutdown_state.order = shutdown_state.order ++ str("1")
+
+fn shutdown_second() -> void then:
+    shutdown_state.order = shutdown_state.order ++ str("2")
+
+fn test_config_toml_env_override_and_lazy_fallback() -> void then:
+    settings = config.load(str("phase11_config.toml"))
+    assert(settings.get(str("port")) == int(9090))
+    assert(settings.get(str("name")) == str("Snake Service"))
+    features = settings.get(str("features"))
+    assert(features.get(str("webhooks")) == true)
+    fallback = dict()
+    fallback.set(str("mode"), str("test"))
+    missing = config.load(str("missing-phase11.json"), fallback = fallback)
+    assert(missing.get(str("mode")) == str("test"))
+
+fn test_structured_logging_health_metrics_and_process_info() -> void then:
+    fields = dict()
+    fields.set(str("service"), str("phase11"))
+    log.set_level(str("debug"))
+    log.set_format(str("json"))
+    log.debug(str("debug record"), fields)
+    log.info(str("service ready"), fields)
+    health.set_check(str("database"), healthy_database)
+    status = health.status()
+    assert(status.get(str("database")) == true)
+    metrics.increment(str("requests.total"))
+    metrics.increment(str("requests.total"))
+    metrics.gauge(str("workers.active"), float(3.0))
+    snapshot = metrics.snapshot()
+    assert(snapshot.get(str("requests.total")) == float(2.0))
+    assert(snapshot.get(str("workers.active")) == float(3.0))
+    assert(process.pid() > int(0))
+    assert(process.uptime() >= float(0.0))
+    process.on_signal(str("SIGINT"), signal_notice)
+
+fn test_async_function_is_wrapped_by_test_runner() -> void then:
+    result = task.await(task.timer(float(0.001), str("ready")))
+    assert(result == str("ready"))
+
+fn test_explicit_object_dictionary_conversion() -> void then:
+    source = object()
+    source.name = str("Snake")
+    source.nested = object()
+    source.nested.count = int(3)
+    converted = dict.from_object(source)
+    assert(converted.get(str("name")) == str("Snake"))
+    nested = converted.get(str("nested"))
+    assert(nested.get(str("count")) == int(3))
+    restored = object.from_dict(converted)
+    assert(restored.name == str("Snake"))
+    assert(restored.nested.count == int(3))
+
+fn test_runtime_shutdown_handlers_are_ordered() -> void then:
+    runtime.on_shutdown(shutdown_first)
+    runtime.on_shutdown(shutdown_second)
+    runtime.shutdown()
+    assert(shutdown_state.order == str("12"))

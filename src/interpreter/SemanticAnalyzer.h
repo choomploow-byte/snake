@@ -70,6 +70,8 @@ private:
     std::unordered_map<std::string, const FunctionStmt*> functions_;
     std::unordered_map<std::string, std::unordered_set<std::string>> enums_;
     std::unordered_map<std::string, SourceLocation> globalConstants_;
+    std::unordered_set<std::string> taskOnlyFunctions_;
+    std::string currentFunction_;
     bool headless_ = false;
     bool allowHeadlessAudio_ = false;
 };

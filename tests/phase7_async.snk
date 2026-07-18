@@ -1,0 +1,66 @@
+state = object()
+state.cancel_order = str("")
+state.attempts = int(0)
+state.first = str("")
+state.all_done = false
+state.sleep_order = str("")
+
+fn cancel_first() -> void then:
+    state.cancel_order = state.cancel_order ++ str("1")
+
+fn cancel_second() -> void then:
+    state.cancel_order = state.cancel_order ++ str("2")
+
+fn cancellable_worker() -> void then:
+    task.on_cancel(cancel_first)
+    task.on_cancel(cancel_second)
+    task.yield()
+    task.sleep(float(1.0))
+
+fn supervised_worker() -> void then:
+    state.attempts += int(1)
+    if state.attempts < int(3) then:
+        fail(str("planned restart"))
+
+fn await_worker() -> void then:
+    slow = task.timer(float(0.03), str("slow"))
+    fast = task.timer(float(0.001), str("fast"))
+    state.first = task.await_any(list(slow, fast))
+    results = task.await_all(list(slow, fast))
+    state.all_done = list.contains(results, str("slow")) and list.contains(results, str("fast"))
+
+fn slow_sleeper() -> void then:
+    task.sleep(float(0.03))
+    state.sleep_order = state.sleep_order ++ str("slow")
+
+fn fast_sleeper() -> void then:
+    task.sleep(float(0.005))
+    state.sleep_order = state.sleep_order ++ str("fast,")
+
+fn test_await_all_any_and_worker_bound() -> void then:
+    handle = task.start(await_worker)
+    task.run()
+    assert(task.is_done(handle))
+    assert(state.first == str("fast"))
+    assert(state.all_done)
+    assert(task.worker_count() >= int(1))
+    assert(task.worker_count() <= int(32))
+
+fn test_cancel_handlers_run_in_registration_order() -> void then:
+    handle = task.start(cancellable_worker)
+    task.poll()
+    task.cancel(handle)
+    assert(state.cancel_order == str("12"))
+    assert(task.is_done(handle))
+
+fn test_supervisor_restarts_crashed_task() -> void then:
+    handle = task.supervise(supervised_worker, int(3), float(0.001))
+    task.run()
+    assert(task.is_done(handle))
+    assert(state.attempts == int(3))
+
+fn test_sleep_runs_sibling_tasks() -> void then:
+    task.start(slow_sleeper)
+    task.start(fast_sleeper)
+    task.run()
+    assert(state.sleep_order == str("fast,slow"))

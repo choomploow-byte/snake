@@ -2,11 +2,17 @@
 
 #include "audio/Audio.h"
 #include "diagnostics/Error.h"
+#include "discord/DiscordRuntime.h"
 #include "parser/Parser.h"
 #include "network/Network.h"
+#include "network/HttpRuntime.h"
+#include "network/WebSocketRuntime.h"
+#include "operations/OperationsRuntime.h"
 #include "platform/windows/ConsoleControl.h"
 #include "rendering2d/Render2D.h"
 #include "rendering3d/Render3D.h"
+#include "runtime/AsyncRuntime.h"
+#include "server/HttpServerRuntime.h"
 
 #include <cmath>
 #include <algorithm>
@@ -36,6 +42,10 @@ bool isNamespaceName(const std::string& name) {
     return name == "console" || name == "cpu" || name == "math" || name == "file" || name == "time" ||
            name == "system" || name == "input" || name == "audio" || name == "render2d" || name == "render3d" ||
            name == "json" || name == "net" || name == "task" || name == "args" || name == "env" ||
+           name == "sqlite" || name == "storage" || name == "cache" || name == "discord" ||
+           name == "config" || name == "log" || name == "runtime" || name == "health" ||
+           name == "metrics" || name == "process" || name == "events" || name == "scheduler" ||
+           name == "http_server" ||
            name == "assert" || name == "Key" || name == "MouseButton" || name == "GamepadButton";
 }
 
@@ -128,11 +138,21 @@ void Interpreter::execute(const Program& program, const std::string& source) {
 }
 
 Interpreter::~Interpreter() {
+    try {
+        runShutdownHandlers(SourceLocation("<shutdown>", 1, 1));
+    } catch (...) {
+    }
     tasks_.clear();
+    http_runtime::clearMocks();
+    server_runtime::shutdown();
+    discord_runtime::shutdown();
+    websocket_runtime::shutdown();
+    async::shutdown();
     network::shutdown();
     audio::shutdown();
     render3d::close();
     render2d::close();
+    operations::reset();
 }
 
 void Interpreter::setProjectContext(std::filesystem::path root, std::filesystem::path assetRoot) {
@@ -159,6 +179,17 @@ std::filesystem::path Interpreter::resolveAssetPath(const std::filesystem::path&
         if (std::filesystem::exists(projectCandidate)) return projectCandidate;
         return assetCandidate;
     }
+    const std::filesystem::path source(location.file);
+    const auto base = source.has_parent_path() ? std::filesystem::absolute(source).parent_path()
+                                               : std::filesystem::current_path();
+    return (base / path).lexically_normal();
+}
+
+std::filesystem::path Interpreter::resolveDataPath(const std::filesystem::path& path,
+                                                   const SourceLocation& location) const {
+    if (path == std::filesystem::path(":memory:")) return path;
+    if (path.is_absolute()) return path.lexically_normal();
+    if (!projectRoot_.empty()) return (projectRoot_ / path).lexically_normal();
     const std::filesystem::path source(location.file);
     const auto base = source.has_parent_path() ? std::filesystem::absolute(source).parent_path()
                                                : std::filesystem::current_path();
@@ -523,7 +554,7 @@ void Interpreter::executeTryCatch(const TryCatchStmt& stmt) {
         const auto& location = error.location();
         environment_.define(
             stmt.catchName,
-            Value::error(error.what(), errorKindCategory(error.kind()), location.file,
+            Value::error(error.what(), error.category(), location.file,
                          static_cast<std::int64_t>(location.line), static_cast<std::int64_t>(location.column)),
             stmt.catchLocation, true);
         executeBlock(stmt.catchBody);
@@ -537,8 +568,16 @@ void Interpreter::executeFunctionDeclaration(const FunctionStmt& stmt) {
     functions_[stmt.name] = &stmt;
 }
 
-void Interpreter::checkInterrupted(const SourceLocation& location) const {
+void Interpreter::checkInterrupted(const SourceLocation& location) {
     if (interrupted()) {
+        const auto invokeSignals = [&](const std::string& name) {
+            const auto found = signalHandlers_.find(name);
+            if (found == signalHandlers_.end()) return;
+            for (const auto& handler : found->second) (void)callFunctionValue(handler, {}, location);
+        };
+        invokeSignals("SIGINT");
+        invokeSignals("CTRL_C");
+        runShutdownHandlers(location);
         throw SnakeError(ErrorKind::Runtime, location, "Execution was interrupted.");
     }
 }
@@ -660,12 +699,25 @@ Value Interpreter::evaluateCall(const CallExpr& expr) {
             if (receiver.type == ValueType::Dict) {
                 return evaluateDictionaryCall(*member, expr, std::move(receiver));
             }
+            if (receiver.type == ValueType::Native) {
+                return evaluateNativeCall(*member, expr, std::move(receiver));
+            }
         }
     }
     const std::string path = callablePath(*expr.callee);
     if (path.starts_with("task.")) return evaluateTaskCall(path, expr);
     if (path == "args.get") return evaluateProcessLookup(expr, false);
     if (path == "env.get") return evaluateProcessLookup(expr, true);
+    if (path == "config.load") return evaluateConfigLoad(expr);
+    if (path == "runtime.on_shutdown" || path == "runtime.shutdown" ||
+        path == "process.on_signal" || path == "health.set_check" ||
+        path == "health.status") {
+        return evaluateOperationsCall(path, expr);
+    }
+    if (path == "events.on" || path == "events.emit" || path == "scheduler.every" ||
+        path == "scheduler.cron" || path == "scheduler.cancel" || path == "scheduler.clear") {
+        return evaluateAutomationCall(path, expr);
+    }
     if (path == "args.count") {
         if (!expr.args.empty()) throw SnakeError(ErrorKind::Runtime, expr.location, "args.count expected 0 arguments.");
         return Value::integer(static_cast<std::int64_t>(scriptArguments_.size()));
@@ -769,6 +821,174 @@ Value Interpreter::evaluateProcessLookup(const CallExpr& expr, bool environmentV
     return Value::none();
 }
 
+Value Interpreter::evaluateConfigLoad(const CallExpr& expr) {
+    if (expr.args.empty() || expr.args.size() > 2) {
+        throw SnakeError(ErrorKind::Runtime, expr.location,
+                         "config.load expected a path and optional fallback= value.");
+    }
+    const Value pathValue = evaluate(*expr.args[0]);
+    ensureType(ValueType::Str, pathValue, expr.args[0]->location, "config.load path");
+    const auto path = resolveDataPath(std::get<std::string>(pathValue.data), expr.location);
+    std::optional<Value> fallback;
+    if (expr.args.size() == 2) {
+        const auto* named = dynamic_cast<const NamedArgumentExpr*>(expr.args[1].get());
+        if (!named || named->name != "fallback") {
+            throw SnakeError(ErrorKind::Syntax, expr.args[1]->location,
+                             "config.load accepts its second argument as fallback=.");
+        }
+        if (!std::filesystem::exists(path)) fallback = evaluate(*named->value);
+    }
+    return operations::loadConfig(path, std::move(fallback), expr.location);
+}
+
+Value Interpreter::evaluateOperationsCall(const std::string& path, const CallExpr& expr) {
+    if (path == "runtime.shutdown" || path == "health.status") {
+        if (!expr.args.empty()) throw SnakeError(ErrorKind::Runtime, expr.location, path + " expected 0 arguments.");
+        if (path == "runtime.shutdown") {
+            shutdownRequested_ = true;
+            runShutdownHandlers(expr.location);
+            for (auto& [id, task] : tasks_) {
+                (void)id;
+                task.cancelled = true;
+                task.done = true;
+            }
+            return Value::none();
+        }
+        Value result = Value::dictionary();
+        auto dictionary = std::get<std::shared_ptr<ValueDictionary>>(result.data);
+        for (const auto& [name, function] : healthChecks_) {
+            const Value healthy = callFunctionValue(function, {}, expr.location);
+            if (healthy.type != ValueType::Bool) {
+                throw SnakeError(ErrorKind::Type, expr.location,
+                                 "Health check '" + name + "' returned " + healthy.typeName() + ", expected bool.");
+            }
+            dictionary->entries.emplace_back(name, healthy);
+        }
+        return result;
+    }
+
+    if (path == "runtime.on_shutdown") {
+        if (expr.args.size() != 1) throw SnakeError(ErrorKind::Runtime, expr.location, "runtime.on_shutdown expected 1 argument.");
+        const Value function = evaluate(*expr.args[0]);
+        ensureType(ValueType::Function, function, expr.args[0]->location, "runtime.on_shutdown");
+        shutdownHandlers_.push_back(function);
+        return Value::none();
+    }
+    if (path == "process.on_signal") {
+        if (expr.args.size() != 2) throw SnakeError(ErrorKind::Runtime, expr.location, "process.on_signal expected 2 arguments.");
+        const Value name = evaluate(*expr.args[0]);
+        const Value function = evaluate(*expr.args[1]);
+        ensureType(ValueType::Str, name, expr.args[0]->location, "process.on_signal name");
+        ensureType(ValueType::Function, function, expr.args[1]->location, "process.on_signal callback");
+        signalHandlers_[std::get<std::string>(name.data)].push_back(function);
+        return Value::none();
+    }
+    if (path == "health.set_check") {
+        if (expr.args.size() != 2) throw SnakeError(ErrorKind::Runtime, expr.location, "health.set_check expected 2 arguments.");
+        const Value name = evaluate(*expr.args[0]);
+        const Value function = evaluate(*expr.args[1]);
+        ensureType(ValueType::Str, name, expr.args[0]->location, "health.set_check name");
+        ensureType(ValueType::Function, function, expr.args[1]->location, "health.set_check callback");
+        healthChecks_[std::get<std::string>(name.data)] = function;
+        return Value::none();
+    }
+    throw SnakeError(ErrorKind::Name, expr.location, "Unknown operations function '" + path + "'.");
+}
+
+Value Interpreter::evaluateAutomationCall(const std::string& path, const CallExpr& expr) {
+    if (path == "events.on") {
+        if (expr.args.size() != 2) throw SnakeError(ErrorKind::Runtime, expr.location, "events.on expected name and callback.");
+        const Value name = evaluate(*expr.args[0]);
+        const Value function = evaluate(*expr.args[1]);
+        ensureType(ValueType::Str, name, expr.args[0]->location, "events.on name");
+        ensureType(ValueType::Function, function, expr.args[1]->location, "events.on callback");
+        eventHandlers_[std::get<std::string>(name.data)].push_back(function);
+        return Value::none();
+    }
+    if (path == "events.emit") {
+        if (expr.args.size() != 2) throw SnakeError(ErrorKind::Runtime, expr.location, "events.emit expected name and payload.");
+        const Value name = evaluate(*expr.args[0]);
+        const Value payload = evaluate(*expr.args[1]);
+        ensureType(ValueType::Str, name, expr.args[0]->location, "events.emit name");
+        const auto found = eventHandlers_.find(std::get<std::string>(name.data));
+        if (found == eventHandlers_.end()) return Value::integer(0);
+        const auto handlers = found->second;
+        for (const auto& handler : handlers) (void)callFunctionValue(handler, {payload}, expr.location);
+        return Value::integer(static_cast<std::int64_t>(handlers.size()));
+    }
+    if (path == "scheduler.cancel") {
+        if (expr.args.size() != 1) throw SnakeError(ErrorKind::Runtime, expr.location, "scheduler.cancel expected one job handle.");
+        const Value handle = evaluate(*expr.args[0]);
+        ensureType(ValueType::Int, handle, expr.args[0]->location, "scheduler.cancel handle");
+        const auto id = std::get<std::int64_t>(handle.data);
+        const auto before = scheduledJobs_.size();
+        std::erase_if(scheduledJobs_, [&](const ScheduledJob& job) { return job.id == id; });
+        return Value::boolean(before != scheduledJobs_.size());
+    }
+    if (path == "scheduler.clear") {
+        if (!expr.args.empty()) throw SnakeError(ErrorKind::Runtime, expr.location, "scheduler.clear expected no arguments.");
+        scheduledJobs_.clear();
+        return Value::none();
+    }
+    if (expr.args.size() != 2) throw SnakeError(ErrorKind::Runtime, expr.location, path + " expected schedule and callback.");
+    const Value schedule = evaluate(*expr.args[0]);
+    const Value function = evaluate(*expr.args[1]);
+    ensureType(ValueType::Function, function, expr.args[1]->location, path + " callback");
+    ScheduledJob job;
+    job.id = nextScheduledJobId_++;
+    job.function = function;
+    if (path == "scheduler.every") {
+        if (!schedule.isNumeric()) throw SnakeError(ErrorKind::Type, expr.args[0]->location, "scheduler.every interval expected int or float.");
+        job.intervalSeconds = numericAsDouble(schedule);
+        if (job.intervalSeconds <= 0.0 || job.intervalSeconds > 31536000.0) {
+            throw SnakeError(ErrorKind::Type, expr.args[0]->location, "scheduler.every interval must be greater than 0 and no more than one year.");
+        }
+        job.next = std::chrono::steady_clock::now() +
+            std::chrono::duration_cast<std::chrono::steady_clock::duration>(
+                std::chrono::duration<double>(job.intervalSeconds));
+    } else {
+        ensureType(ValueType::Str, schedule, expr.args[0]->location, "scheduler.cron expression");
+        job.cron = true;
+        job.schedule = automation::parseCron(std::get<std::string>(schedule.data), expr.args[0]->location);
+    }
+    scheduledJobs_.push_back(job);
+    return Value::integer(job.id);
+}
+
+bool Interpreter::pumpScheduledJobs(const SourceLocation& location) {
+    if (scheduledJobs_.empty()) return false;
+    const auto steadyNow = std::chrono::steady_clock::now();
+    const auto systemNow = std::chrono::system_clock::now();
+    const auto minute = automation::cronMinute(systemNow);
+    std::vector<Value> due;
+    for (auto& job : scheduledJobs_) {
+        if (job.cron) {
+            if (job.lastCronMinute != minute && automation::cronMatches(job.schedule, systemNow)) {
+                job.lastCronMinute = minute;
+                due.push_back(job.function);
+            }
+        } else if (steadyNow >= job.next) {
+            job.next = steadyNow + std::chrono::duration_cast<std::chrono::steady_clock::duration>(
+                std::chrono::duration<double>(job.intervalSeconds));
+            due.push_back(job.function);
+        }
+    }
+    const bool previousTask = executingTask_;
+    const auto previousTaskId = currentTaskId_;
+    executingTask_ = true;
+    currentTaskId_ = 0;
+    try {
+        for (const auto& function : due) (void)callFunctionValue(function, {}, location);
+    } catch (...) {
+        executingTask_ = previousTask;
+        currentTaskId_ = previousTaskId;
+        throw;
+    }
+    executingTask_ = previousTask;
+    currentTaskId_ = previousTaskId;
+    return true;
+}
+
 Value Interpreter::evaluateTaskCall(const std::string& path, const CallExpr& expr) {
     const auto integerArgument = [&](const std::string& context) {
         if (expr.args.size() != 1) {
@@ -778,12 +998,14 @@ Value Interpreter::evaluateTaskCall(const std::string& path, const CallExpr& exp
         ensureType(ValueType::Int, value, expr.args[0]->location, context + " handle");
         return std::get<std::int64_t>(value.data);
     };
-    if (path == "task.start") {
-        if (expr.args.size() != 1) {
-            throw SnakeError(ErrorKind::Runtime, expr.location, "task.start expected 1 function argument.");
+    if (path == "task.start" || path == "task.supervise") {
+        const std::size_t expected = path == "task.start" ? 1 : 3;
+        if (expr.args.size() != expected) {
+            throw SnakeError(ErrorKind::Runtime, expr.location,
+                             path + " expected " + std::to_string(expected) + " arguments.");
         }
         Value functionValue = evaluate(*expr.args[0]);
-        ensureType(ValueType::Function, functionValue, expr.args[0]->location, "task.start");
+        ensureType(ValueType::Function, functionValue, expr.args[0]->location, path);
         const std::string name = std::get<FunctionValue>(functionValue.data).name;
         const auto found = functions_.find(name);
         if (found == functions_.end()) {
@@ -798,24 +1020,184 @@ Value Interpreter::evaluateTaskCall(const std::string& path, const CallExpr& exp
         task.function = found->second;
         task.wake = std::chrono::steady_clock::now();
         task.environment = environment_;
+        task.initialEnvironment = environment_;
+        if (path == "task.supervise") {
+            const Value restarts = evaluate(*expr.args[1]);
+            const Value backoff = evaluate(*expr.args[2]);
+            ensureType(ValueType::Int, restarts, expr.args[1]->location,
+                       "task.supervise max_restarts");
+            if (!backoff.isNumeric()) {
+                throw SnakeError(ErrorKind::Type, expr.args[2]->location,
+                                 "task.supervise backoff_seconds expected int or float.");
+            }
+            task.maxRestarts = static_cast<int>(std::get<std::int64_t>(restarts.data));
+            task.backoffSeconds = numericAsDouble(backoff);
+            if (task.maxRestarts < 0 || task.maxRestarts > 1000 ||
+                task.backoffSeconds < 0.0 || task.backoffSeconds > 86400.0) {
+                throw SnakeError(ErrorKind::Runtime, expr.location,
+                                 "task.supervise expects 0..1000 restarts and 0..86400 seconds of backoff.");
+            }
+        }
         const auto id = task.id;
         tasks_.emplace(id, std::move(task));
         return Value::integer(id);
     }
     if (path == "task.cancel") {
-        const auto id = integerArgument("task.cancel");
+        if (expr.args.size() != 1) {
+            throw SnakeError(ErrorKind::Runtime, expr.location, "task.cancel expected 1 argument.");
+        }
+        Value target = evaluate(*expr.args[0]);
+        if (target.type == ValueType::Native) {
+            async::cancel(target, expr.args[0]->location);
+            return Value::none();
+        }
+        ensureType(ValueType::Int, target, expr.args[0]->location, "task.cancel handle");
+        const auto id = std::get<std::int64_t>(target.data);
         const auto found = tasks_.find(id);
         if (found == tasks_.end()) throw SnakeError(ErrorKind::Runtime, expr.location, "Unknown task handle.");
+        std::swap(environment_, found->second.environment);
+        try {
+            for (const auto& handler : found->second.cancelHandlers) {
+                (void)callUserFunction(handler, {}, expr.location);
+            }
+        } catch (...) {
+            std::swap(environment_, found->second.environment);
+            throw;
+        }
+        std::swap(environment_, found->second.environment);
         found->second.cancelled = true;
         found->second.done = true;
         return Value::none();
     }
-    if (path == "task.await_http") {
-        throw SnakeError(ErrorKind::Runtime, expr.location,
-                         "task.await_http must be a direct statement in a cooperative task.");
+    if (path == "task.await" || path == "task.await_http") {
+        if (expr.args.size() != 1) {
+            throw SnakeError(ErrorKind::Runtime, expr.location, path + " expected 1 argument.");
+        }
+        if (!executingTask_) {
+            throw SnakeError(ErrorKind::Runtime, expr.location,
+                             path + " can only be used inside a task.");
+        }
+        const Value awaitable = evaluate(*expr.args[0]);
+        if (awaitable.type == ValueType::Native) {
+            const auto pending = async::requireAwaitable(awaitable, expr.args[0]->location, path);
+            while (!pending->isDone()) {
+                (void)pollTasks(expr.location, false);
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            }
+            const Value result = pending->await(expr.args[0]->location);
+            return path == "task.await_http" ? Value::none() : result;
+        }
+        if (awaitable.type == ValueType::Int) {
+            const auto handle = std::get<std::int64_t>(awaitable.data);
+            while (!network::httpRequestDone(handle, expr.args[0]->location)) {
+                (void)pollTasks(expr.location, false);
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            }
+            return path == "task.await_http" ? Value::none()
+                                              : network::takeHttpResult(handle, expr.args[0]->location);
+        }
+        throw SnakeError(ErrorKind::Type, expr.args[0]->location,
+                         path + " expected an awaitable handle, got " + awaitable.typeName() + ".");
+    }
+    if (path == "task.await_all" || path == "task.await_any") {
+        if (expr.args.size() != 1) {
+            throw SnakeError(ErrorKind::Runtime, expr.location, path + " expected 1 argument.");
+        }
+        if (!executingTask_) {
+            throw SnakeError(ErrorKind::Runtime, expr.location,
+                             path + " can only be used inside a task.");
+        }
+        const Value values = evaluate(*expr.args[0]);
+        if (values.type != ValueType::List) {
+            throw SnakeError(ErrorKind::Type, expr.args[0]->location,
+                             path + " expected list, got " + values.typeName() + ".");
+        }
+        const auto list = std::get<std::shared_ptr<ValueList>>(values.data);
+        if (path == "task.await_any" && list->empty()) {
+            throw SnakeError(ErrorKind::Runtime, expr.location, "task.await_any requires at least one awaitable.");
+        }
+        std::vector<std::shared_ptr<async::Awaitable>> pending;
+        pending.reserve(list->size());
+        for (const auto& value : *list) pending.push_back(async::requireAwaitable(value, expr.location, path));
+        if (path == "task.await_any") {
+            while (true) {
+                for (const auto& item : pending) if (item->isDone()) return item->await(expr.location);
+                (void)pollTasks(expr.location, false);
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            }
+        }
+        ValueList results;
+        results.reserve(pending.size());
+        for (const auto& item : pending) {
+            while (!item->isDone()) {
+                (void)pollTasks(expr.location, false);
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            }
+            results.push_back(item->await(expr.location));
+        }
+        return Value::list(std::move(results));
+    }
+    if (path == "task.sleep") {
+        if (expr.args.size() != 1) {
+            throw SnakeError(ErrorKind::Runtime, expr.location, "task.sleep expected 1 argument.");
+        }
+        if (!executingTask_) {
+            throw SnakeError(ErrorKind::Runtime, expr.location,
+                             "task.sleep can only be used inside a task; time.wait is the blocking top-level API.");
+        }
+        const Value duration = evaluate(*expr.args[0]);
+        if (!duration.isNumeric()) {
+            throw SnakeError(ErrorKind::Type, expr.args[0]->location,
+                             "task.sleep seconds expected int or float.");
+        }
+        const double seconds = numericAsDouble(duration);
+        if (seconds < 0.0 || seconds > 86400.0) {
+            throw SnakeError(ErrorKind::Runtime, expr.args[0]->location,
+                             "task.sleep seconds must be from 0 through 86400.");
+        }
+        const auto deadline = std::chrono::steady_clock::now() +
+            std::chrono::duration_cast<std::chrono::steady_clock::duration>(
+                std::chrono::duration<double>(seconds));
+        do {
+            (void)pollTasks(expr.location, false);
+            const auto remaining = deadline - std::chrono::steady_clock::now();
+            if (remaining <= std::chrono::steady_clock::duration::zero()) break;
+            std::this_thread::sleep_for(std::min(remaining,
+                std::chrono::duration_cast<std::chrono::steady_clock::duration>(
+                    std::chrono::milliseconds(10))));
+        } while (true);
+        return Value::none();
+    }
+    if (path == "task.on_cancel") {
+        if (expr.args.size() != 1) {
+            throw SnakeError(ErrorKind::Runtime, expr.location, "task.on_cancel expected 1 function argument.");
+        }
+        if (!executingTask_ || currentTaskId_ == 0) {
+            throw SnakeError(ErrorKind::Runtime, expr.location,
+                             "task.on_cancel can only be registered inside a running task.");
+        }
+        const Value function = evaluate(*expr.args[0]);
+        ensureType(ValueType::Function, function, expr.args[0]->location, "task.on_cancel");
+        const std::string name = std::get<FunctionValue>(function.data).name;
+        const auto found = functions_.find(name);
+        if (found == functions_.end() || !found->second->params.empty()) {
+            throw SnakeError(ErrorKind::Type, expr.args[0]->location,
+                             "task.on_cancel handler must be a zero-argument function.");
+        }
+        tasks_.at(currentTaskId_).cancelHandlers.push_back(name);
+        return Value::none();
     }
     if (path == "task.is_done") {
-        const auto id = integerArgument("task.is_done");
+        if (expr.args.size() != 1) {
+            throw SnakeError(ErrorKind::Runtime, expr.location, "task.is_done expected 1 argument.");
+        }
+        const Value target = evaluate(*expr.args[0]);
+        if (target.type == ValueType::Native) {
+            return Value::boolean(async::requireAwaitable(target, expr.args[0]->location,
+                                                          "task.is_done")->isDone());
+        }
+        ensureType(ValueType::Int, target, expr.args[0]->location, "task.is_done handle");
+        const auto id = std::get<std::int64_t>(target.data);
         const auto found = tasks_.find(id);
         if (found == tasks_.end()) throw SnakeError(ErrorKind::Runtime, expr.location, "Unknown task handle.");
         return Value::boolean(found->second.done);
@@ -827,6 +1209,33 @@ Value Interpreter::evaluateTaskCall(const std::string& path, const CallExpr& exp
         const bool active = pollTasks(expr.location, path == "task.run");
         return path == "task.poll" ? Value::boolean(active) : Value::none();
     }
+    if (path == "task.worker_count") {
+        if (!expr.args.empty()) {
+            throw SnakeError(ErrorKind::Runtime, expr.location, "task.worker_count expected 0 arguments.");
+        }
+        return Value::integer(static_cast<std::int64_t>(async::workerCount()));
+    }
+    if (path == "task.timer") {
+        if (expr.args.empty() || expr.args.size() > 2) {
+            throw SnakeError(ErrorKind::Runtime, expr.location,
+                             "task.timer expected seconds and an optional result value.");
+        }
+        const Value duration = evaluate(*expr.args[0]);
+        if (!duration.isNumeric()) {
+            throw SnakeError(ErrorKind::Type, expr.args[0]->location,
+                             "task.timer seconds expected int or float.");
+        }
+        const double seconds = numericAsDouble(duration);
+        if (seconds < 0.0 || seconds > 86400.0) {
+            throw SnakeError(ErrorKind::Runtime, expr.args[0]->location,
+                             "task.timer seconds must be from 0 through 86400.");
+        }
+        const Value result = expr.args.size() == 2 ? evaluate(*expr.args[1]) : Value::none();
+        return async::start([seconds, result] {
+            std::this_thread::sleep_for(std::chrono::duration<double>(seconds));
+            return result;
+        }, expr.location);
+    }
     if (path == "task.wait" || path == "task.yield") {
         throw SnakeError(ErrorKind::Runtime, expr.location,
                          path + " must be a direct statement in a function started with task.start().");
@@ -836,6 +1245,10 @@ Value Interpreter::evaluateTaskCall(const std::string& path, const CallExpr& exp
 
 bool Interpreter::pollTasks(const SourceLocation& location, bool drain) {
     do {
+        websocket_runtime::pump(*this, location);
+        discord_runtime::pump(*this, location);
+        server_runtime::pump(*this, location);
+        const bool schedulerActive = pumpScheduledJobs(location);
         bool anyActive = false;
         bool ranReady = false;
         auto nextWake = std::chrono::steady_clock::time_point::max();
@@ -845,6 +1258,7 @@ bool Interpreter::pollTasks(const SourceLocation& location, bool drain) {
         std::sort(ids.begin(), ids.end());
 
         for (const auto id : ids) {
+            if (std::find(activeTaskIds_.begin(), activeTaskIds_.end(), id) != activeTaskIds_.end()) continue;
             auto found = tasks_.find(id);
             if (found == tasks_.end()) continue;
             CooperativeTask& task = found->second;
@@ -857,7 +1271,11 @@ bool Interpreter::pollTasks(const SourceLocation& location, bool drain) {
             }
             ranReady = true;
             std::swap(environment_, task.environment);
+            const bool previousExecutingTask = executingTask_;
+            const auto previousTaskId = currentTaskId_;
             executingTask_ = true;
+            currentTaskId_ = id;
+            activeTaskIds_.push_back(id);
             try {
                 while (task.statement < task.function->body.statements.size()) {
                     const Stmt& statement = *task.function->body.statements[task.statement];
@@ -865,19 +1283,19 @@ bool Interpreter::pollTasks(const SourceLocation& location, bool drain) {
                     const auto* call = expressionStatement
                         ? dynamic_cast<const CallExpr*>(expressionStatement->expr.get()) : nullptr;
                     const std::string directPath = call ? pathFromExpr(*call->callee) : std::string{};
-                    if (directPath == "task.wait") {
+                    if (directPath == "task.wait" || directPath == "task.sleep") {
                         if (call->args.size() != 1) {
-                            throw SnakeError(ErrorKind::Runtime, call->location, "task.wait expected 1 argument.");
+                            throw SnakeError(ErrorKind::Runtime, call->location, directPath + " expected 1 argument.");
                         }
                         const Value duration = evaluate(*call->args[0]);
                         if (!duration.isNumeric()) {
                             throw SnakeError(ErrorKind::Type, call->args[0]->location,
-                                             "task.wait seconds expected int or float.");
+                                             directPath + " seconds expected int or float.");
                         }
                         const double seconds = numericAsDouble(duration);
                         if (seconds < 0.0 || seconds > 86400.0) {
                             throw SnakeError(ErrorKind::Runtime, call->args[0]->location,
-                                             "task.wait seconds must be from 0 through 86400.");
+                                             directPath + " seconds must be from 0 through 86400.");
                         }
                         ++task.statement;
                         task.wake = std::chrono::steady_clock::now() +
@@ -894,24 +1312,6 @@ bool Interpreter::pollTasks(const SourceLocation& location, bool drain) {
                         task.wake = std::chrono::steady_clock::now();
                         break;
                     }
-                    if (directPath == "task.await_http") {
-                        if (call->args.size() != 1) {
-                            throw SnakeError(ErrorKind::Runtime, call->location,
-                                             "task.await_http expected 1 argument.");
-                        }
-                        const Value handle = evaluate(*call->args[0]);
-                        if (handle.type != ValueType::Int) {
-                            throw SnakeError(ErrorKind::Type, call->args[0]->location,
-                                             "task.await_http handle expected int.");
-                        }
-                        if (network::httpRequestDone(std::get<std::int64_t>(handle.data), call->location)) {
-                            ++task.statement;
-                            continue;
-                        }
-                        task.wake = std::chrono::steady_clock::now() + std::chrono::milliseconds(2);
-                        nextWake = std::min(nextWake, task.wake);
-                        break;
-                    }
                     try {
                         executeStmt(statement);
                         ++task.statement;
@@ -925,22 +1325,49 @@ bool Interpreter::pollTasks(const SourceLocation& location, bool drain) {
                 }
                 if (task.statement >= task.function->body.statements.size()) task.done = true;
             } catch (...) {
+                if (task.restartCount < task.maxRestarts) {
+                    ++task.restartCount;
+                    task.statement = 0;
+                    const double multiplier = std::pow(2.0, static_cast<double>(task.restartCount - 1));
+                    task.wake = std::chrono::steady_clock::now() +
+                        std::chrono::duration_cast<std::chrono::steady_clock::duration>(
+                            std::chrono::duration<double>(task.backoffSeconds * multiplier));
+                    Environment globalEnvironment = task.environment;
+                    task.environment = task.initialEnvironment;
+                    environment_ = std::move(globalEnvironment);
+                    activeTaskIds_.pop_back();
+                    executingTask_ = previousExecutingTask;
+                    currentTaskId_ = previousTaskId;
+                    continue;
+                }
                 task.done = true;
-                executingTask_ = false;
                 std::swap(environment_, task.environment);
+                activeTaskIds_.pop_back();
+                executingTask_ = previousExecutingTask;
+                currentTaskId_ = previousTaskId;
                 throw;
             }
-            executingTask_ = false;
             std::swap(environment_, task.environment);
+            activeTaskIds_.pop_back();
+            executingTask_ = previousExecutingTask;
+            currentTaskId_ = previousTaskId;
         }
 
         bool remaining = false;
         for (const auto& [id, task] : tasks_) {
-            (void)id;
+            if (std::find(activeTaskIds_.begin(), activeTaskIds_.end(), id) != activeTaskIds_.end()) continue;
             if (!task.done && !task.cancelled) {
                 remaining = true;
                 nextWake = std::min(nextWake, task.wake);
             }
+        }
+        if (server_runtime::hasActiveServers() || discord_runtime::hasActiveClients()) {
+            remaining = true;
+            nextWake = std::min(nextWake, std::chrono::steady_clock::now() + std::chrono::milliseconds(2));
+        }
+        if (schedulerActive) {
+            remaining = true;
+            nextWake = std::min(nextWake, std::chrono::steady_clock::now() + std::chrono::milliseconds(10));
         }
         if (!drain || !remaining) return remaining;
         if (!ranReady && nextWake != std::chrono::steady_clock::time_point::max()) {
@@ -950,14 +1377,41 @@ bool Interpreter::pollTasks(const SourceLocation& location, bool drain) {
     } while (true);
 }
 
+Value Interpreter::evaluateNativeCall(const MemberExpr& member, const CallExpr& expr,
+                                      Value receiver) {
+    const auto resource = std::get<std::shared_ptr<NativeResource>>(receiver.data);
+    if (!resource) {
+        throw SnakeError(ErrorKind::Runtime, member.location,
+                         "This native resource has already been closed.");
+    }
+    std::vector<Value> args;
+    NamedValues named;
+    for (const auto& argument : expr.args) {
+        if (const auto* namedArgument = dynamic_cast<const NamedArgumentExpr*>(argument.get())) {
+            if (!named.emplace(namedArgument->name, evaluate(*namedArgument->value)).second) {
+                throw SnakeError(ErrorKind::Syntax, namedArgument->location,
+                                 "Named argument '" + namedArgument->name + "' was provided more than once.");
+            }
+        } else {
+            args.push_back(evaluate(*argument));
+        }
+    }
+    return resource->invoke(*this, member.member, args, named, expr.location);
+}
+
 Value Interpreter::evaluateDictionaryCall(const MemberExpr& member, const CallExpr& expr, Value receiver) {
     const auto dictionary = std::get<std::shared_ptr<ValueDictionary>>(receiver.data);
     std::vector<Value> args;
+    std::optional<Value> fallback;
     args.reserve(expr.args.size());
     for (const auto& arg : expr.args) {
         if (const auto* named = dynamic_cast<const NamedArgumentExpr*>(arg.get())) {
-            throw SnakeError(ErrorKind::Syntax, named->location,
-                             "Dictionary methods do not accept named arguments.");
+            if (member.member != "get" || named->name != "fallback" || fallback) {
+                throw SnakeError(ErrorKind::Syntax, named->location,
+                                 "dict.get accepts only one fallback= named argument.");
+            }
+            fallback = evaluate(*named->value);
+            continue;
         }
         args.push_back(evaluate(*arg));
     }
@@ -1004,8 +1458,9 @@ Value Interpreter::evaluateDictionaryCall(const MemberExpr& member, const CallEx
         const std::string key = keyAt();
         const auto found = findKey(key);
         if (found == dictionary->entries.end()) {
+            if (fallback) return *fallback;
             throw SnakeError(ErrorKind::Name, expr.location,
-                             "Dictionary has no key '" + key + "'. Use contains() before get().");
+                             "Dictionary has no key '" + key + "'. Use contains() or fallback= before get().");
         }
         return found->second;
     }
@@ -1215,6 +1670,16 @@ Value Interpreter::evaluateMember(const MemberExpr& expr) {
         std::string message = "Error values have no property '" + expr.member + "'.";
         if (!suggestion.empty()) message += "\n\nDid you mean '" + suggestion + "'?";
         throw SnakeError(ErrorKind::Name, expr.location, message);
+    }
+    if (objectValue.type == ValueType::Native) {
+        const auto resource = std::get<std::shared_ptr<NativeResource>>(objectValue.data);
+        if (!resource) {
+            throw SnakeError(ErrorKind::Runtime, expr.location,
+                             "This native resource has already been closed.");
+        }
+        if (auto value = resource->property(expr.member, expr.location)) return *value;
+        throw SnakeError(ErrorKind::Name, expr.location,
+                         resource->kind() + " has no property '" + expr.member + "'.");
     }
     if (objectValue.type != ValueType::Object) {
         if (!path.empty() && isNamespaceName(path.substr(0, path.find('.')))) {
@@ -1441,12 +1906,46 @@ Value Interpreter::callUserFunction(const std::string& name, const std::vector<V
         callStack_.pop_back();
         callFrames_.pop_back();
         --callDepth_;
-        throw SnakeError(error.kind(), error.location(), std::string(error.what()) + stackText(currentStack));
+        throw SnakeError(error.kind(), error.location(), std::string(error.what()) + stackText(currentStack),
+                         error.category());
     } catch (...) {
         callStack_.pop_back();
         callFrames_.pop_back();
         --callDepth_;
         throw;
+    }
+}
+
+Value Interpreter::callFunctionValue(const Value& function, const std::vector<Value>& args,
+                                     const SourceLocation& location) {
+    if (function.type != ValueType::Function) {
+        throw SnakeError(ErrorKind::Type, location,
+                         "Callback expected fn, got " + function.typeName() + ".");
+    }
+    return callUserFunction(std::get<FunctionValue>(function.data).name, args, location);
+}
+
+Value Interpreter::runTestFunction(const std::string& name, const SourceLocation& location) {
+    const bool previous = executingTask_;
+    executingTask_ = true;
+    try {
+        Value result = callUserFunction(name, {}, location);
+        executingTask_ = previous;
+        if (!previous) (void)pollTasks(location, true);
+        return result;
+    } catch (...) {
+        executingTask_ = previous;
+        throw;
+    }
+}
+
+void Interpreter::runShutdownHandlers(const SourceLocation& location) {
+    if (shutdownHandlersRan_) return;
+    shutdownHandlersRan_ = true;
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+    for (const auto& handler : shutdownHandlers_) {
+        if (std::chrono::steady_clock::now() >= deadline) break;
+        (void)callFunctionValue(handler, {}, location);
     }
 }
 

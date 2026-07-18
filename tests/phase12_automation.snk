@@ -1,0 +1,40 @@
+event_order = str("")
+ticks = int(0)
+
+fn first_event(payload: str) -> void then:
+    event_order = event_order ++ str("first:") ++ payload
+
+fn second_event(payload: str) -> void then:
+    event_order = event_order ++ str(",second:") ++ payload
+
+fn scheduled_tick() -> void then:
+    ticks += int(1)
+    if ticks >= int(3) then:
+        scheduler.clear()
+
+fn unused_job() -> void then:
+    fail(str("cancelled scheduler job ran"))
+
+fn test_events_are_deterministic() -> void then:
+    events.on(str("ready"), first_event)
+    events.on(str("ready"), second_event)
+    count = events.emit(str("ready"), str("ok"))
+    assert(count == int(2))
+    assert(event_order == str("first:ok,second:ok"))
+
+fn test_scheduler_intervals_and_cancel() -> void then:
+    cancelled = scheduler.every(float(60.0), unused_job)
+    assert(scheduler.cancel(cancelled))
+    scheduler.every(float(0.01), scheduled_tick)
+    task.run()
+    assert(ticks == int(3))
+
+fn test_cron_subset_validation() -> void then:
+    handle = scheduler.cron(str("* * * * *"), unused_job)
+    assert(scheduler.cancel(handle))
+    rejected = bool(false)
+    try then:
+        scheduler.cron(str("0 0 L * *"), unused_job)
+    catch err then:
+        rejected = bool(true)
+    assert(rejected)

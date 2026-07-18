@@ -1,0 +1,5 @@
+port = { value = 8080, env_override = "SNAKE_TEST_PORT" }
+name = "Snake Service"
+
+[features]
+webhooks = true

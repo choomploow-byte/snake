@@ -1,0 +1,22 @@
+port = int(8080)
+
+fn runtime_check() -> bool then:
+    return bool(true)
+
+fn health_route(request: native) -> native then:
+    return http_server.json_response(int(200), health.status())
+
+fn metrics_route(request: native) -> native then:
+    return http_server.json_response(int(200), metrics.snapshot())
+
+fn hourly_job() -> void then:
+    log.info(str("Hourly maintenance running"), dict())
+
+health.set_check(str("runtime"), runtime_check)
+server = http_server.create()
+server.route(str("GET"), str("/health"), health_route)
+server.route(str("GET"), str("/metrics"), metrics_route)
+server.listen(port)
+scheduler.every(float(3600.0), hourly_job)
+log.info(str("HTTP server listening on 127.0.0.1:8080"), dict())
+task.run()

@@ -1,0 +1,14 @@
+fn get_user() -> void then:
+    base = args.get(int(0), fallback=str("https://jsonplaceholder.typicode.com"))
+    request = net.http.request(str("GET"), base ++ str("/users/1"))
+    request.header(str("Accept"), str("application/json"))
+    request.timeout(int(5000))
+    response = task.await(request.send())
+    if response.ok() then:
+        data = response.json()
+        console.print(str("Name: ") ++ data.get(str("name"), fallback=str("unknown")))
+    else:
+        console.print(str("Failed with status ") ++ response.status)
+
+task.start(get_user)
+task.run()

@@ -1,4 +1,4 @@
-# Snake Language Specification 0.1.2
+# Snake Language Specification 0.1.3
 
 Snake source files are UTF-8 text files ending in `.snk`. Programs run with `SNK run file.snk` and need no imports. Line comments begin with `~~`; `#` is not a comment marker. Blocks are indentation based and use four spaces.
 
@@ -153,7 +153,7 @@ catch err then:
 
 Programming errors remain uncatchable. See `error-handling.md` for categories
 and error fields. Structured schema syntax is designed in `schema-design.md`, but schema
-validation remains inactive in 0.1.2 even though dictionaries and JSON are now
+validation remains inactive in 0.1.3 even though dictionaries and JSON are now
 implemented.
 
 ## Dictionaries And Tuples
@@ -213,7 +213,8 @@ ready work and `task.run` drains the scheduler.
 validation, redirects, decompression, timeouts, payload limits, and bounded
 asynchronous handles. `net.websocket` provides connect, text/binary send,
 receive, state, and graceful close. Network failures are catchable. WebSocket
-receive remains synchronous in 0.1.2.
+receive remains available for compatibility; task code should use the 0.1.3
+awaitable WebSocket receive and callback APIs.
 
 ## Headless Programs And Process Access
 

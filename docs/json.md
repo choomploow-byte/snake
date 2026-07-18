@@ -10,4 +10,4 @@ text = json.stringify(data, true)
 
 `json.stringify(value, pretty=false)` supports `none`, `bool`, `int`, finite `float`, `str`, `list`, and `dict`. It rejects unsupported resources and cyclic containers.
 
-Default limits are 8 MiB per document, 128 nesting levels, 1 MiB per decoded string, and 100,000 items per container. The limits are runtime constants in this release. Schema syntax is designed in `schema-design.md`, but `lf(dict, Schema)` validation is not active yet.
+Default limits are 8 MiB per document, 128 nesting levels, 1 MiB per decoded string, and 100,000 items per container. The limits are runtime constants in this release. Schema declaration syntax remains a documented future extension; 0.1.3 does not claim executable named schemas.

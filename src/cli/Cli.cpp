@@ -19,6 +19,7 @@
 #include <fstream>
 #include <iostream>
 #include <optional>
+#include <regex>
 #include <sstream>
 
 #ifdef _WIN32
@@ -68,6 +69,7 @@ void printHelp() {
         << "  SNK format <file.snk>               Format a Snake source file\n"
         << "  SNK format <file.snk> --check       Check whether formatting changes are needed\n"
         << "  SNK documentation                   Open local offline documentation\n"
+        << "  SNK documentation <target>          Render ~~ API doc comments as Markdown\n"
         << "  SNK --update check                  Check for a newer Snake release\n"
         << "  SNK --update install                Download, verify, and launch the newest GitHub update\n"
         << "  SNK --update newest                 Alias for 'SNK --update install'\n"
@@ -132,6 +134,7 @@ int testFile(const std::filesystem::path& path, const ExecutionOptions& options 
 
     std::istringstream input;
     Interpreter interpreter(input, std::cout, std::cerr);
+    interpreter.setTestMode(true);
     interpreter.setHeadless(options.headless, options.allowHeadlessAudio);
     interpreter.setScriptArguments(options.scriptArguments);
     interpreter.execute(program, source);
@@ -148,7 +151,7 @@ int testFile(const std::filesystem::path& path, const ExecutionOptions& options 
     int failed = 0;
     for (const auto* test : tests) {
         try {
-            (void)interpreter.callUserFunction(test->name, {}, test->location);
+            (void)interpreter.runTestFunction(test->name, test->location);
             ++passed;
             std::cout << "[pass] " << test->name << "\n";
         } catch (const SnakeError& error) {
@@ -223,6 +226,7 @@ int testProject(const std::filesystem::path& path, const ExecutionOptions& optio
 
     std::istringstream input;
     Interpreter interpreter(input, std::cout, std::cerr);
+    interpreter.setTestMode(true);
     interpreter.setHeadless(options.headless, options.allowHeadlessAudio);
     interpreter.setScriptArguments(options.scriptArguments);
     interpreter.setProjectContext(project.config.root, project.config.assetRoot);
@@ -240,7 +244,7 @@ int testProject(const std::filesystem::path& path, const ExecutionOptions& optio
     int failed = 0;
     for (const auto* test : tests) {
         try {
-            (void)interpreter.callUserFunction(test->name, {}, test->location);
+            (void)interpreter.runTestFunction(test->name, test->location);
             ++passed;
             std::cout << "[pass] " << test->name << "\n";
         } catch (const SnakeError& error) {
@@ -352,6 +356,97 @@ int openDocumentation() {
 #endif
 }
 
+std::string renderDocComments(const std::vector<std::pair<std::string, std::string>>& sources) {
+    std::ostringstream output;
+    output << "# Snake API Documentation\n\n";
+    const std::regex declaration(R"(^\s*(fn\s+([A-Za-z_][A-Za-z0-9_]*)[^\n]*|enum\s+([A-Za-z_][A-Za-z0-9_]*)[^\n]*|const\s+([A-Za-z_][A-Za-z0-9_]*)[^\n]*))");
+    for (const auto& [name, source] : sources) {
+        std::istringstream lines(source);
+        std::string line;
+        std::vector<std::string> comments;
+        bool wroteSource = false;
+        while (std::getline(lines, line)) {
+            const auto first = line.find_first_not_of(" \t");
+            if (first != std::string::npos && line.compare(first, 2, "~~") == 0) {
+                std::string comment = line.substr(first + 2);
+                if (!comment.empty() && comment.front() == ' ') comment.erase(comment.begin());
+                comments.push_back(std::move(comment));
+                continue;
+            }
+            std::smatch match;
+            if (!comments.empty() && std::regex_search(line, match, declaration)) {
+                if (!wroteSource && sources.size() > 1) {
+                    output << "## " << name << "\n\n";
+                    wroteSource = true;
+                }
+                const std::string symbol = match[2].matched ? match[2].str()
+                                          : match[3].matched ? match[3].str() : match[4].str();
+                output << (sources.size() > 1 ? "### " : "## ") << symbol << "\n\n"
+                       << "```snake\n" << match[1].str() << "\n```\n\n";
+                for (const auto& comment : comments) output << comment << "\n";
+                output << "\n";
+            }
+            comments.clear();
+        }
+    }
+    return output.str();
+}
+
+int documentationCommand(const std::vector<std::string>& args) {
+    if (args.empty()) return openDocumentation();
+    bool stdoutOnly = false;
+    std::optional<std::filesystem::path> outputPath;
+    std::optional<std::filesystem::path> target;
+    for (std::size_t index = 0; index < args.size(); ++index) {
+        if (args[index] == "--stdout") {
+            stdoutOnly = true;
+        } else if (args[index] == "--output") {
+            if (++index >= args.size()) {
+                std::cerr << "SNK documentation --output expects a path.\n";
+                return 2;
+            }
+            outputPath = args[index];
+        } else if (!target) {
+            target = args[index];
+        } else {
+            std::cerr << "Usage: SNK documentation <file.snk|snake.project> [--output file.md|--stdout]\n";
+            return 2;
+        }
+    }
+    if (!target) {
+        std::cerr << "SNK documentation expected a source file or project.\n";
+        return 2;
+    }
+
+    std::vector<std::pair<std::string, std::string>> sources;
+    if (isProjectTarget(*target)) {
+        LoadedProject project = loadProject(*target);
+        for (const auto& [path, source] : project.sourceText) sources.emplace_back(path, source);
+        std::sort(sources.begin(), sources.end(), [](const auto& left, const auto& right) {
+            return left.first < right.first;
+        });
+    } else {
+        sources.emplace_back(target->filename().string(), readFile(*target));
+    }
+    const std::string rendered = renderDocComments(sources);
+    if (stdoutOnly) {
+        std::cout << rendered;
+        return 0;
+    }
+    const auto destination = outputPath.value_or(
+        (isProjectTarget(*target) ? std::filesystem::path(*target).parent_path() / "snake-api.md"
+                                  : std::filesystem::path(*target).parent_path() /
+                                        (std::filesystem::path(*target).stem().string() + "-api.md")));
+    std::ofstream output(destination, std::ios::binary | std::ios::trunc);
+    if (!output) {
+        std::cerr << "Could not write generated documentation to " << destination.string() << "\n";
+        return 4;
+    }
+    output << rendered;
+    std::cout << "Generated documentation: " << destination.string() << "\n";
+    return 0;
+}
+
 int formatCommand(const std::vector<std::string>& args) {
     bool checkOnly = false;
     bool stdoutOnly = false;
@@ -457,7 +552,7 @@ int runCli(const std::vector<std::string>& args) {
             return 0;
         }
         if (command == "documentation") {
-            return openDocumentation();
+            return documentationCommand(std::vector<std::string>(args.begin() + 1, args.end()));
         }
         if (command == "language-server" || command == "lsp") {
             setProtocolBinaryMode();

@@ -79,7 +79,7 @@
       "patterns": [
         {
           "name": "support.type.snake",
-          "match": "\\b(bool|int|float|str|list|dict|tuple|object|error|void|none)\\b"
+          "match": "\\b(bool|int|float|str|list|dict|tuple|object|native|error|void|none)\\b"
         }
       ]
     },
@@ -87,7 +87,7 @@
       "patterns": [
         {
           "name": "support.namespace.snake",
-          "match": "\\b(console|cpu|math|file|time|system|input|audio|render2d|render3d|json|net|task|args|env|assert|Key|MouseButton|GamepadButton)\\b"
+          "match": "\\b(console|cpu|math|file|time|system|input|audio|render2d|render3d|json|net|task|args|env|sqlite|storage|cache|discord|config|log|runtime|health|metrics|process|http_server|events|scheduler|assert|Key|MouseButton|GamepadButton)\\b"
         },
         {
           "name": "support.function.builtin.snake",

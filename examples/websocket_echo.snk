@@ -1,0 +1,18 @@
+fn show_message(message: object) -> void then:
+    console.print(str("Echoed: ") ++ message.text)
+
+fn show_close(code: int, reason: str) -> void then:
+    console.print(str("Closed ") ++ code ++ str(": ") ++ reason)
+
+fn run_echo() -> void then:
+    url = args.get(int(0), fallback=str("ws://127.0.0.1:9001/echo"))
+    socket = task.await(net.websocket.start_connect(url, int(5000)))
+    socket.on_message(show_message)
+    socket.on_close(show_close)
+    socket.set_heartbeat(float(30.0))
+    socket.send_text(str("hello, snake"))
+    while socket.is_open() then:
+        task.sleep(float(0.1))
+
+task.start(run_echo)
+task.run()

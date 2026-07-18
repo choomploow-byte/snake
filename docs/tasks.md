@@ -1,22 +1,46 @@
-# Cooperative Tasks
+# Tasks And Awaitables
 
-Snake tasks are single-threaded, cooperative executions of an existing zero-argument `void` function. Starting a task does not move arbitrary Snake code onto an operating-system thread.
+Snake 0.1.3 uses one event loop and one native worker pool for asynchronous work.
+HTTP requests, WebSocket connects/receives, SQLite operations, and timers return
+native awaitables accepted by `task.await`.
 
 ```snake
-fn countdown() -> void then:
-    console.print(str("waiting"))
-    task.wait(float(1.0))
-    console.print(str("done"))
+fn download() -> void then:
+    request = net.http.start_get(str("https://example.com"), dict(), int(10000))
+    response = task.await(request)
+    console.print(response.status)
 
-handle = task.start(countdown)
+task.start(download)
 task.run()
-assert(task.is_done(handle))
 ```
 
-`task.start(function)` returns an integer handle. `task.poll()` runs ready work without sleeping and returns whether unfinished tasks remain. `task.run()` drains all tasks, sleeping until the next timer or asynchronous HTTP completion. `task.cancel(handle)` cancels future execution, `task.is_done(handle)` observes completion, and `task.yield()` moves to the next ready task.
+`task.await` is valid only in a function reached exclusively through
+`task.start` or `task.supervise`; `SNK check` rejects a top-level path to an
+awaiting function. `task.await_http` remains as a deprecated compatibility alias
+and keeps its old no-result behavior.
 
-`task.wait(seconds)`, `task.yield()`, and `task.await_http(handle)` must be direct statements in the task function body. This stackless restriction makes resume locations explicit and stable. Task functions do not return results; use native resources such as an HTTP handle or mutate a shared list, object, or dictionary when communication is needed.
+`task.await_all(list(...))` returns results in input order. `task.await_any`
+returns the first completed result. Operations are submitted before the wait and
+run concurrently on the bounded native pool. The pool defaults to four workers,
+accepts at most 128 queued operations, and can be configured from 1 through 32
+workers with `SNAKE_WORKER_THREADS`.
 
-Each task receives a snapshot of visible scalar bindings when started. Reference values in that snapshot retain shared identity. Since only one task executes Snake code at a time, shared mutation has deterministic cooperative ordering and no Snake-level data race. Errors are observed and propagated by the `task.poll()` or `task.run()` call that executes the failing statement. Cancellation marks a task complete; interpreter shutdown cancels all remaining work.
+## Sleeping And Blocking
 
-Blocking `time.wait`, `console.input`, synchronous HTTP, WebSocket connect, and WebSocket receive are rejected inside tasks. Use `task.wait` and asynchronous HTTP instead. Rendering remains on the interpreter thread; a game loop should call `task.poll()` once per frame.
+`task.sleep(seconds)` suspends the current task while sibling tasks, sockets,
+servers, schedulers, and callbacks continue through the same loop. Use it inside
+tasks. `time.wait(seconds)` blocks the interpreter thread and should not be used
+in server or bot loops. Legacy direct-statement `task.wait` and `task.yield`
+remain supported.
+
+## Cancellation And Supervision
+
+`task.cancel(handle)` cancels a task or native awaitable. A task's
+`task.on_cancel(function)` handlers run in registration order before teardown.
+`task.supervise(function, max_restarts, backoff_seconds)` restarts a failed
+zero-argument `void` task with exponential backoff and surfaces the final error
+after the restart budget is exhausted.
+
+Task scalar environments are snapshots. Lists, dictionaries, objects, and
+native resources retain shared identity, so use a shared reference value when
+tasks need to exchange mutable state.

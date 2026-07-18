@@ -14,6 +14,7 @@ This extension adds editor support for Snake `.snk` files:
 - Live parser and semantic diagnostics through `SNK language-server`
 - Native breakpoints, stepping, call stacks, scopes, and expandable values
 - Enum-member and assigned object-property completion
+- Snake 0.1.3 server, async, storage, Discord, event, scheduler, and native-resource completions
 
 The extension looks for `SNK.exe` in:
 

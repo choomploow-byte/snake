@@ -18,11 +18,16 @@
 #include "json/Json.h"
 #include "lsp/LanguageServer.h"
 #include "network/Network.h"
+#include "network/HttpRuntime.h"
+#include "network/WebSocketRuntime.h"
 #include "parser/Parser.h"
 #include "project/Project.h"
 #include "protocol/JsonRpc.h"
 #include "rendering2d/Render2D.h"
 #include "rendering3d/ObjLoader.h"
+#include "runtime/AsyncRuntime.h"
+#include "server/HttpServerRuntime.h"
+#include "monocypher-ed25519.h"
 #include "updater/Updater.h"
 #include "version/Version.h"
 
@@ -707,9 +712,9 @@ void testFormatter() {
 
 void testVersionText() {
     const std::string text = longVersionText();
-    expect(text.find("Snake 0.1.2") != std::string::npos, "version text should include Snake version");
-    expect(text.find("Interpreter: 0.1.2") != std::string::npos, "version text should include interpreter version");
-    expect(text.find("Language Server: 0.1.2") != std::string::npos, "version text should include language server version");
+    expect(text.find("Snake 0.1.3") != std::string::npos, "version text should include Snake version");
+    expect(text.find("Interpreter: 0.1.3") != std::string::npos, "version text should include interpreter version");
+    expect(text.find("Language Server: 0.1.3") != std::string::npos, "version text should include language server version");
 }
 
 void testUpdateMetadata() {
@@ -780,7 +785,8 @@ void testProjectLoadingAndBuildBundle() {
                  << "entry=src/main.snk\n"
                  << "sources=src/**/*.snk\n"
                  << "assets=assets/**\n"
-                 << "build=release\n";
+                 << "build=release\n"
+                 << "snake_version=0.1.1\n";
         std::ofstream library(root / "src" / "math.snk");
         library << "fn doubled(value: int) -> int then:\n"
                 << "    return value * int(2)\n";
@@ -799,6 +805,28 @@ void testProjectLoadingAndBuildBundle() {
     interpreter.setProjectContext(project.config.root, project.config.assetRoot);
     interpreter.execute(project.program, {});
     expect(output.str() == "12\n", "project entry should call a cross-file function");
+
+    {
+        std::ofstream manifest(root / "snake.project");
+        manifest << "format=snake-project-v1\nname=Phase 4 Test\nentry=src/main.snk\n"
+                 << "sources=src/**/*.snk\nassets=assets/**\nbuild=release\nsnake_version=0.1.2\n";
+    }
+    expect(loadProject(root).config.requiredVersion == "0.1.2",
+           "0.1.2 project manifests should remain compatible");
+    {
+        std::ofstream manifest(root / "snake.project");
+        manifest << "format=snake-project-v1\nname=Phase 4 Test\nentry=src/main.snk\n"
+                 << "sources=src/**/*.snk\nassets=assets/**\nbuild=release\nsnake_version=9.0.0\n";
+    }
+    bool rejectedNewer = false;
+    try { (void)loadProject(root); }
+    catch (const SnakeError&) { rejectedNewer = true; }
+    expect(rejectedNewer, "projects requiring a newer incompatible runtime should be rejected");
+    {
+        std::ofstream manifest(root / "snake.project");
+        manifest << "format=snake-project-v1\nname=Phase 4 Test\nentry=src/main.snk\n"
+                 << "sources=src/**/*.snk\nassets=assets/**\nbuild=release\nsnake_version=0.1.1\n";
+    }
 
     const auto runtime = root / "test-runtime.exe";
     {
@@ -930,7 +958,9 @@ private:
             const bool slow = request.find(" /slow ") != std::string::npos;
             const bool large = request.find(" /large ") != std::string::npos;
             const bool drop = request.find(" /drop ") != std::string::npos;
-            const bool post = request.starts_with("POST ");
+            const auto methodEnd = request.find(' ');
+            const std::string method = request.substr(0, methodEnd);
+            const bool post = method == "POST";
             if (slow) std::this_thread::sleep_for(std::chrono::milliseconds(1500));
             if (drop) {
                 shutdown(client, SD_BOTH);
@@ -938,7 +968,7 @@ private:
                 continue;
             }
             const std::string body = large ? std::string(2048, 'x')
-                                           : (post ? "{\"method\":\"POST\"}" : "{\"method\":\"GET\"}");
+                                           : "{\"method\":\"" + method + "\"}";
             const std::string response =
                 "HTTP/1.1 " + std::string(post ? "201 Created" : "200 OK") + "\r\n"
                 "Content-Type: application/json\r\n"
@@ -1118,7 +1148,7 @@ private:
 
 void testNativeHttpAndAsyncRuntime() {
 #ifdef _WIN32
-    LocalHttpServer server(9);
+    LocalHttpServer server(12);
     const SourceLocation location("network-test.snk", 1, 1);
     const std::string base = "http://127.0.0.1:" + std::to_string(server.port());
     network::HttpOptions options;
@@ -1139,6 +1169,14 @@ void testNativeHttpAndAsyncRuntime() {
     expect(std::get<std::int64_t>(asyncObject->at("status").data) == 201,
            "bounded asynchronous HTTP POST should complete through the worker runtime");
 
+    for (const std::string method : {"PUT", "PATCH", "DELETE"}) {
+        const Value crud = network::httpRequest(method, base + "/crud", "payload", options, location);
+        const auto crudObject = std::get<std::shared_ptr<ValueObject>>(crud.data);
+        expect(std::get<std::string>(crudObject->at("body").data) ==
+                   "{\"method\":\"" + method + "\"}",
+               "HTTP client should support " + method);
+    }
+
     network::HttpOptions timeout;
     timeout.timeoutMilliseconds = 100;
     bool timedOut = false;
@@ -1146,6 +1184,7 @@ void testNativeHttpAndAsyncRuntime() {
         (void)network::httpRequest("GET", base + "/slow", "", timeout, location);
     } catch (const SnakeError& error) {
         expect(error.kind() == ErrorKind::Network, "HTTP timeout should be a catchable network error");
+        expect(error.category() == "timeout", "HTTP timeout should use the shared timeout category");
         timedOut = true;
     }
     expect(timedOut, "HTTP timeout should fail");
@@ -1208,6 +1247,260 @@ void testNativeWebSocketRuntime() {
     expect(!network::websocketIsOpen(handle), "WebSocket close should update resource state");
     network::shutdown();
 #endif
+}
+
+void testAwaitableWebSocketCallbacks() {
+#ifdef _WIN32
+    LocalWebSocketServer server;
+    const SourceLocation location("websocket-awaitable-test.snk", 1, 1);
+    const std::string source =
+        "fn receive_message(message: object) -> void then:\n"
+        "    console.print(message.text)\n";
+    Program program = parse(source);
+    std::istringstream input;
+    std::ostringstream output;
+    std::ostringstream errors;
+    Interpreter interpreter(input, output, errors);
+    interpreter.execute(program, source);
+
+    const Value connect = websocket_runtime::startConnect(
+        "ws://127.0.0.1:" + std::to_string(server.port()) + "/echo", 3000, location);
+    const Value socket = async::await(connect, location);
+    expect(socket.type == ValueType::Native, "async WebSocket connect should return a native socket resource");
+    const auto resource = std::get<std::shared_ptr<NativeResource>>(socket.data);
+    (void)resource->invoke(interpreter, "on_message", {Value::function("receive_message")}, {}, location);
+    (void)resource->invoke(interpreter, "set_max_payload", {Value::integer(4096)}, {}, location);
+    (void)resource->invoke(interpreter, "send_text", {Value::string("callback")}, {}, location);
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(3);
+    while (output.str().empty() && std::chrono::steady_clock::now() < deadline) {
+        websocket_runtime::pump(interpreter, location);
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    }
+    expect(output.str() == "echo:callback\n",
+           "WebSocket message callbacks should fire on the Snake event-loop thread");
+    (void)resource->invoke(interpreter, "close", {Value::integer(1000), Value::string("done")}, {}, location);
+    websocket_runtime::shutdown();
+    async::shutdown();
+    network::shutdown();
+#endif
+}
+
+#ifdef _WIN32
+std::string hexadecimal(const std::uint8_t* data, std::size_t size) {
+    static constexpr char digits[] = "0123456789abcdef";
+    std::string result;
+    result.reserve(size * 2);
+    for (std::size_t index = 0; index < size; ++index) {
+        result.push_back(digits[data[index] >> 4]);
+        result.push_back(digits[data[index] & 15]);
+    }
+    return result;
+}
+
+Value requestSnakeServer(Interpreter& interpreter, std::int64_t port,
+                         const std::string& method, const std::string& path,
+                         const std::string& body, const Value& headers,
+                         const SourceLocation& location) {
+    network::HttpOptions options;
+    options.headers = headers;
+    options.timeoutMilliseconds = 5000;
+    const auto handle = network::startHttpRequest(
+        method, "http://127.0.0.1:" + std::to_string(port) + path, body, options, location);
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    while (!network::httpRequestDone(handle, location) && std::chrono::steady_clock::now() < deadline) {
+        server_runtime::pump(interpreter, location);
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    expect(network::httpRequestDone(handle, location), "Snake HTTP server request should complete before timeout");
+    return network::takeHttpResult(handle, location);
+}
+#endif
+
+void testHttpServerWebhookSseAndStress() {
+#ifdef _WIN32
+    const SourceLocation location("phase12-server-test.snk", 1, 1);
+    std::array<std::uint8_t, 32> seed{};
+    for (std::size_t index = 0; index < seed.size(); ++index) seed[index] = static_cast<std::uint8_t>(index + 1);
+    std::array<std::uint8_t, 64> secret{};
+    std::array<std::uint8_t, 32> publicKey{};
+    crypto_ed25519_key_pair(secret.data(), publicKey.data(), seed.data());
+    const std::string publicKeyText = hexadecimal(publicKey.data(), publicKey.size());
+
+    const std::string source =
+        "fn health_route(request: native) -> native then:\n"
+        "    result = dict()\n"
+        "    result.set(str(\"ok\"), bool(true))\n"
+        "    return http_server.json_response(int(200), result)\n"
+        "fn user_route(request: native) -> native then:\n"
+        "    return http_server.text_response(int(200), request.param(str(\"id\")))\n"
+        "fn echo_route(request: native) -> native then:\n"
+        "    return http_server.json_response(int(201), request.json())\n"
+        "fn stream_route(request: native) -> native then:\n"
+        "    response = http_server.stream_response(int(200))\n"
+        "    response.write_event(str(\"ready\"), str(\"hello\"))\n"
+        "    response.write_event(str(\"count\"), int(2))\n"
+        "    return response\n"
+        "fn webhook_route(request: native) -> native then:\n"
+        "    if discord.verify_interaction(request, str(\"" + publicKeyText + "\")) then:\n"
+        "        return http_server.text_response(int(200), str(\"verified\"))\n"
+        "    return http_server.text_response(int(401), str(\"bad signature\"))\n";
+    Program program = parse(source);
+    std::istringstream input;
+    std::ostringstream output;
+    std::ostringstream errors;
+    Interpreter interpreter(input, output, errors);
+    interpreter.execute(program, source);
+
+    const Value serverValue = server_runtime::create(location);
+    const auto server = std::get<std::shared_ptr<NativeResource>>(serverValue.data);
+    (void)server->invoke(interpreter, "route", {Value::string("GET"), Value::string("/health"), Value::function("health_route")}, {}, location);
+    const Value api = server->invoke(interpreter, "group", {Value::string("/api")}, {}, location);
+    const auto group = std::get<std::shared_ptr<NativeResource>>(api.data);
+    (void)group->invoke(interpreter, "route", {Value::string("GET"), Value::string("/users/:id"), Value::function("user_route")}, {}, location);
+    (void)server->invoke(interpreter, "route", {Value::string("POST"), Value::string("/echo"), Value::function("echo_route")}, {}, location);
+    (void)server->invoke(interpreter, "route", {Value::string("GET"), Value::string("/events"), Value::function("stream_route")}, {}, location);
+    (void)server->invoke(interpreter, "route", {Value::string("POST"), Value::string("/webhook"), Value::function("webhook_route")}, {}, location);
+    (void)server->invoke(interpreter, "listen", {Value::integer(0)}, {}, location);
+    const auto port = std::get<std::int64_t>(server->property("port", location)->data);
+
+    const Value emptyHeaders = Value::dictionary();
+    Value health = requestSnakeServer(interpreter, port, "GET", "/health", "", emptyHeaders, location);
+    auto healthObject = std::get<std::shared_ptr<ValueObject>>(health.data);
+    expect(std::get<std::int64_t>(healthObject->at("status").data) == 200 &&
+           std::get<std::string>(healthObject->at("body").data).find("true") != std::string::npos,
+           "HTTP server should dispatch a JSON health route");
+
+    Value user = requestSnakeServer(interpreter, port, "GET", "/api/users/42", "", emptyHeaders, location);
+    expect(std::get<std::string>(std::get<std::shared_ptr<ValueObject>>(user.data)->at("body").data) == "42",
+           "grouped routes should expose path parameters");
+
+    Value jsonHeaders = Value::dictionary();
+    std::get<std::shared_ptr<ValueDictionary>>(jsonHeaders.data)->entries.emplace_back("content-type", Value::string("application/json"));
+    Value echoed = requestSnakeServer(interpreter, port, "POST", "/echo", "{\"name\":\"Snake\"}", jsonHeaders, location);
+    expect(std::get<std::int64_t>(std::get<std::shared_ptr<ValueObject>>(echoed.data)->at("status").data) == 201,
+           "HTTP server should decode JSON request bodies");
+
+    Value streamed = requestSnakeServer(interpreter, port, "GET", "/events", "", emptyHeaders, location);
+    Value response = http_runtime::response(streamed, location);
+    const auto responseResource = std::get<std::shared_ptr<NativeResource>>(response.data);
+    const Value events = responseResource->invoke(interpreter, "events", {}, {}, location);
+    expect(events.type == ValueType::List && std::get<std::shared_ptr<ValueList>>(events.data)->size() == 2,
+           "SSE client should parse named events from a server stream");
+
+    const std::string timestamp = "1700000000";
+    const std::string body = "{\"type\":1}";
+    const std::string signedMessage = timestamp + body;
+    std::array<std::uint8_t, 64> signature{};
+    crypto_ed25519_sign(signature.data(), secret.data(),
+                        reinterpret_cast<const std::uint8_t*>(signedMessage.data()), signedMessage.size());
+    Value signedHeaders = Value::dictionary();
+    auto signedDictionary = std::get<std::shared_ptr<ValueDictionary>>(signedHeaders.data);
+    signedDictionary->entries.emplace_back("x-signature-ed25519", Value::string(hexadecimal(signature.data(), signature.size())));
+    signedDictionary->entries.emplace_back("x-signature-timestamp", Value::string(timestamp));
+    Value accepted = requestSnakeServer(interpreter, port, "POST", "/webhook", body, signedHeaders, location);
+    expect(std::get<std::int64_t>(std::get<std::shared_ptr<ValueObject>>(accepted.data)->at("status").data) == 200,
+           "Discord webhook verifier should accept a valid Ed25519 signature");
+    signature[0] ^= 1;
+    signedDictionary->entries[0].second = Value::string(hexadecimal(signature.data(), signature.size()));
+    Value rejected = requestSnakeServer(interpreter, port, "POST", "/webhook", body, signedHeaders, location);
+    expect(std::get<std::int64_t>(std::get<std::shared_ptr<ValueObject>>(rejected.data)->at("status").data) == 401,
+           "Discord webhook verifier should reject a modified signature");
+
+    std::vector<std::int64_t> concurrent;
+    network::HttpOptions options;
+    options.timeoutMilliseconds = 5000;
+    for (int index = 0; index < 8; ++index) {
+        concurrent.push_back(network::startHttpRequest(
+            "GET", "http://127.0.0.1:" + std::to_string(port) + "/health", "", options, location));
+    }
+    const auto concurrentDeadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    while (std::any_of(concurrent.begin(), concurrent.end(), [&](auto handle) { return !network::httpRequestDone(handle, location); }) &&
+           std::chrono::steady_clock::now() < concurrentDeadline) {
+        server_runtime::pump(interpreter, location);
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    for (const auto handle : concurrent) {
+        expect(network::httpRequestDone(handle, location), "concurrent server requests should finish");
+        const Value result = network::takeHttpResult(handle, location);
+        const auto resultObject = std::get<std::shared_ptr<ValueObject>>(result.data);
+        const auto status = std::get<std::int64_t>(resultObject->at("status").data);
+        expect(status == 200, "concurrent server requests should return 200, got " +
+               std::to_string(status) + ": " + std::get<std::string>(resultObject->at("body").data) +
+               "; server errors: " + errors.str());
+    }
+    (void)server->invoke(interpreter, "stop", {}, {}, location);
+
+    for (int cycle = 0; cycle < 50; ++cycle) {
+        const Value resourceValue = server_runtime::create(location);
+        const auto resource = std::get<std::shared_ptr<NativeResource>>(resourceValue.data);
+        (void)resource->invoke(interpreter, "listen", {Value::integer(0)}, {}, location);
+        (void)resource->invoke(interpreter, "stop", {}, {}, location);
+    }
+    server_runtime::shutdown();
+    network::shutdown();
+#endif
+}
+
+void testAutomationRuntime() {
+    const std::string source =
+        "event_order = str(\"\")\n"
+        "ticks = int(0)\n"
+        "sleep_state = object()\n"
+        "sleep_state.order = str(\"\")\n"
+        "fn first_event(payload: str) -> void then:\n"
+        "    event_order = event_order ++ str(\"first:\") ++ payload\n"
+        "fn second_event(payload: str) -> void then:\n"
+        "    event_order = event_order ++ str(\",second:\") ++ payload\n"
+        "fn scheduled_tick() -> void then:\n"
+        "    ticks += int(1)\n"
+        "    if ticks >= int(3) then:\n"
+        "        scheduler.clear()\n"
+        "fn unused_job() -> void then:\n"
+        "    fail(str(\"cancelled scheduler job ran\"))\n"
+        "fn slow_sleeper() -> void then:\n"
+        "    task.sleep(float(0.03))\n"
+        "    sleep_state.order = sleep_state.order ++ str(\"slow\")\n"
+        "fn fast_sleeper() -> void then:\n"
+        "    task.sleep(float(0.005))\n"
+        "    sleep_state.order = sleep_state.order ++ str(\"fast,\")\n"
+        "fn test_events() -> void then:\n"
+        "    events.on(str(\"ready\"), first_event)\n"
+        "    events.on(str(\"ready\"), second_event)\n"
+        "    assert(events.emit(str(\"ready\"), str(\"ok\")) == int(2))\n"
+        "    assert(event_order == str(\"first:ok,second:ok\"))\n"
+        "fn test_scheduler() -> void then:\n"
+        "    cancelled = scheduler.every(float(60.0), unused_job)\n"
+        "    assert(scheduler.cancel(cancelled))\n"
+        "    scheduler.every(float(0.01), scheduled_tick)\n"
+        "    task.run()\n"
+        "    assert(ticks == int(3))\n"
+        "fn test_sibling_sleep() -> void then:\n"
+        "    task.start(slow_sleeper)\n"
+        "    task.start(fast_sleeper)\n"
+        "    task.run()\n"
+        "    console.print(sleep_state.order)\n"
+        "fn test_cron() -> void then:\n"
+        "    handle = scheduler.cron(str(\"* * * * *\"), unused_job)\n"
+        "    assert(scheduler.cancel(handle))\n"
+        "    rejected = bool(false)\n"
+        "    try then:\n"
+        "        scheduler.cron(str(\"0 0 L * *\"), unused_job)\n"
+        "    catch err then:\n"
+        "        rejected = bool(true)\n"
+        "    assert(rejected)\n";
+    Program program = parse(source);
+    std::istringstream input;
+    std::ostringstream output;
+    std::ostringstream errors;
+    Interpreter interpreter(input, output, errors);
+    interpreter.setTestMode(true);
+    interpreter.execute(program, source);
+    (void)interpreter.runTestFunction("test_events", SourceLocation("automation-test.snk", 1, 1));
+    (void)interpreter.runTestFunction("test_scheduler", SourceLocation("automation-test.snk", 1, 1));
+    (void)interpreter.runTestFunction("test_sibling_sleep", SourceLocation("automation-test.snk", 1, 1));
+    expect(output.str().ends_with("fast,slow\n"),
+           "task.sleep should let the faster sibling task complete first, got: " + output.str());
+    (void)interpreter.runTestFunction("test_cron", SourceLocation("automation-test.snk", 1, 1));
 }
 
 std::string protocolFrame(const Value& value) {
@@ -1378,6 +1671,9 @@ int main() {
         {"tasks args env headless", testTasksArgumentsEnvironmentAndHeadless},
         {"native HTTP async runtime", testNativeHttpAndAsyncRuntime},
         {"native WebSocket runtime", testNativeWebSocketRuntime},
+        {"awaitable WebSocket callbacks", testAwaitableWebSocketCallbacks},
+        {"HTTP server webhook SSE stress", testHttpServerWebhookSseAndStress},
+        {"automation event scheduler runtime", testAutomationRuntime},
         {"language server protocol", testLanguageServerProtocol},
         {"runtime inspection DAP protocol", testRuntimeInspectionAndDapProtocol},
     };

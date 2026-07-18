@@ -1,0 +1,12 @@
+client = discord.client(env.get(str("DISCORD_TOKEN"), fallback=str("")))
+router = discord.command_router(str("!"))
+
+fn ping_command(message: object, arguments: list) -> void then:
+    client.reply(message, str("Pong!"))
+
+fn route_message(message: object) -> void then:
+    router.dispatch(message)
+
+router.add(str("ping"), ping_command)
+client.on_message_create(route_message)
+client.run()

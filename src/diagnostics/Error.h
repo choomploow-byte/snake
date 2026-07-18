@@ -23,14 +23,17 @@ enum class ErrorKind {
 
 class SnakeError final : public std::runtime_error {
 public:
-    SnakeError(ErrorKind kind, SourceLocation location, std::string message);
+    SnakeError(ErrorKind kind, SourceLocation location, std::string message,
+               std::string category = {});
 
     ErrorKind kind() const noexcept { return kind_; }
     const SourceLocation& location() const noexcept { return location_; }
+    const std::string& category() const noexcept { return category_; }
 
 private:
     ErrorKind kind_;
     SourceLocation location_;
+    std::string category_;
 };
 
 std::string errorKindTitle(ErrorKind kind);

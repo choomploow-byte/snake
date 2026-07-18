@@ -10,6 +10,8 @@
 #include <string>
 #include <vector>
 
+#include "version/VersionGenerated.h"
+
 #define IDR_SNAKE_PAYLOAD 201
 
 #define IDC_INSTALL_DIR 1001
@@ -159,8 +161,10 @@ void renderPage() {
     deleteChildren(g_window);
     if (g_page == Page::Welcome) {
         label(L"Welcome to the Snake Setup Wizard", 24, 24, 600, 32);
-        label(L"This will install the Snake interpreter, Snake IDE, offline documentation, examples, icons, and editor support for your Windows user account.", 24, 70, 620, 60);
-        label(L"After installation, SNK will work in cmd and PowerShell from any directory.", 24, 136, 620, 32);
+        const std::wstring version = L"Version " + widen(SNAKE_VERSION_STRING) + L" for Windows x64";
+        label(version.c_str(), 24, 54, 600, 22);
+        label(L"This will install the Snake interpreter, Snake IDE, offline documentation, examples, icons, and editor support for your Windows user account.", 24, 82, 620, 60);
+        label(L"After installation, SNK will work in cmd and PowerShell from any directory.", 24, 148, 620, 32);
         navButtons(false, L"Next");
     } else if (g_page == Page::Options) {
         label(L"Choose Installation Options", 24, 20, 500, 28);
@@ -399,6 +403,13 @@ void installNow() {
     removeBundledVsixFiles(g_options.installDir);
     copyPayload(stage, g_options.installDir);
 
+    const auto installedRuntime = g_options.installDir / "SNK.exe";
+    if (!std::filesystem::is_regular_file(installedRuntime)) {
+        throw std::runtime_error("The installed Snake runtime is missing after payload extraction.");
+    }
+    setStatus(L"Verifying the installed Snake command...");
+    runProcess(quoteWide(installedRuntime) + L" --version");
+
     std::error_code cleanupError;
     std::filesystem::remove(g_options.installDir / "updater" / "latest-windows-x64.metadata", cleanupError);
 
@@ -540,6 +551,22 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
             }
             LocalFree(argv);
             return 0;
+        }
+        if (arg == L"--verify" || arg == L"--verify-payload") {
+            const auto temp = std::filesystem::temp_directory_path() /
+                              (std::wstring(L"SnakeSetupVerify-") + std::to_wstring(GetCurrentProcessId()) + L".zip");
+            try {
+                extractPayload(temp);
+                const bool valid = std::filesystem::is_regular_file(temp) && std::filesystem::file_size(temp) > 1024;
+                std::filesystem::remove(temp);
+                LocalFree(argv);
+                return valid ? 0 : 1;
+            } catch (...) {
+                std::error_code ec;
+                std::filesystem::remove(temp, ec);
+                LocalFree(argv);
+                return 1;
+            }
         }
         if (arg == L"/silent" || arg == L"--silent") {
             g_options.installDir = defaultInstallDir();

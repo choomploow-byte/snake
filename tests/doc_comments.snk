@@ -1,0 +1,12 @@
+~~ Adds two whole numbers.
+~~ Returns their sum without changing either input.
+fn add(left: int, right: int) -> int then:
+    return left + right
+
+~~ Runtime mode used by the service.
+enum ServiceMode then:
+    Development
+    Production
+
+~~ Default service port.
+const DEFAULT_PORT = int(8080)

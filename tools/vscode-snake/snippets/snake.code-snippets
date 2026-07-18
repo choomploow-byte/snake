@@ -204,13 +204,92 @@
     "body": [
       "fn ${1:download}() -> void then:",
       "    request = net.http.start_get(${2:\"https://example.com\"}, dict(), int(${3:10000}))",
-      "    task.await_http(request)",
-      "    response = net.http.result(request)",
+      "    response = task.await(request)",
       "    console.print(response.status ++ \" \" ++ response.body)",
       "",
       "handle = task.start(${1:download})",
       "task.run()"
     ],
     "description": "Perform an asynchronous HTTP GET from a task"
+  },
+  "HTTP JSON request": {
+    "prefix": "http-json",
+    "body": [
+      "fn ${1:request_json}() -> void then:",
+      "    request = net.http.request(str(\"${2:POST}\"), ${3:url})",
+      "    request.json_body(${4:payload})",
+      "    request.timeout(int(${5:5000}))",
+      "    response = task.await(request.send())",
+      "    if response.ok() then:",
+      "        ${6:console.print(response.json())}",
+      "",
+      "task.start(${1:request_json})",
+      "task.run()"
+    ],
+    "description": "Send JSON through the HTTP request builder"
+  },
+  "Discord bot": {
+    "prefix": "discord-bot",
+    "body": [
+      "client = discord.client(env.get(str(\"DISCORD_TOKEN\"), fallback=str(\"\")))",
+      "router = discord.command_router(str(\"!\"))",
+      "",
+      "fn ${1:ping_command}(message: object, arguments: list) -> void then:",
+      "    client.reply(message, str(\"Pong!\"))",
+      "",
+      "fn ${2:route_message}(message: object) -> void then:",
+      "    router.dispatch(message)",
+      "",
+      "router.add(str(\"ping\"), ${1:ping_command})",
+      "client.on_message_create(${2:route_message})",
+      "client.run()"
+    ],
+    "description": "Discord command bot with a router"
+  },
+  "WebSocket callback client": {
+    "prefix": "websocket-client",
+    "body": [
+      "fn ${1:on_message}(message: object) -> void then:",
+      "    console.print(message.text)",
+      "",
+      "fn ${2:run_socket}() -> void then:",
+      "    socket = task.await(net.websocket.start_connect(${3:url}, int(5000)))",
+      "    socket.on_message(${1:on_message})",
+      "    socket.send_text(str(\"hello\"))",
+      "    while socket.is_open() then:",
+      "        task.sleep(float(0.1))",
+      "",
+      "task.start(${2:run_socket})",
+      "task.run()"
+    ],
+    "description": "Awaitable WebSocket with event-loop callbacks"
+  },
+  "Health HTTP server": {
+    "prefix": "health-server",
+    "body": [
+      "fn ${1:runtime_check}() -> bool then:",
+      "    return bool(true)",
+      "",
+      "fn ${2:health_route}(request: native) -> native then:",
+      "    return http_server.json_response(int(200), health.status())",
+      "",
+      "health.set_check(str(\"runtime\"), ${1:runtime_check})",
+      "server = http_server.create()",
+      "server.route(str(\"GET\"), str(\"/health\"), ${2:health_route})",
+      "server.listen(int(${3:8080}))",
+      "task.run()"
+    ],
+    "description": "Health-checked HTTP service"
+  },
+  "Scheduled job": {
+    "prefix": "scheduler-every",
+    "body": [
+      "fn ${1:scheduled_job}() -> void then:",
+      "    ${2:log.info(str(\"Scheduled job running\"), dict())}",
+      "",
+      "scheduler.every(float(${3:60.0}), ${1:scheduled_job})",
+      "task.run()"
+    ],
+    "description": "Recurring event-loop job"
   }
 }
