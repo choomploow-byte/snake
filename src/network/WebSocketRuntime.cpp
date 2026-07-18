@@ -126,8 +126,17 @@ public:
                 const std::string kind = std::get<std::string>(object->at("kind").data);
                 if (kind == "close") {
                     open_ = false;
-                    closeCode_ = 1000;
-                    closeReason_ = "remote close";
+                    if (const auto code = object->find("code"); code != object->end() &&
+                        code->second.type == ValueType::Int) {
+                        closeCode_ = std::get<std::int64_t>(code->second.data);
+                    }
+                    if (const auto reason = object->find("reason"); reason != object->end() &&
+                        reason->second.type == ValueType::Str &&
+                        !std::get<std::string>(reason->second.data).empty()) {
+                        closeReason_ = std::get<std::string>(reason->second.data);
+                    } else {
+                        closeReason_ = "remote close";
+                    }
                     fireClose(interpreter, location);
                 } else if (onMessage_.type == ValueType::Function) {
                     (void)interpreter.callFunctionValue(onMessage_, {message}, location);

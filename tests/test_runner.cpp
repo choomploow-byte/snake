@@ -43,6 +43,7 @@
 #include <sstream>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 using namespace snake;
@@ -1029,7 +1030,8 @@ std::string websocketAccept(const std::string& key) {
 
 class LocalWebSocketServer {
 public:
-    LocalWebSocketServer() {
+    explicit LocalWebSocketServer(std::int64_t closeCode = 0, std::string closeReason = {})
+        : closeCode_(closeCode), closeReason_(std::move(closeReason)) {
         WSADATA data{};
         if (WSAStartup(MAKEWORD(2, 2), &data) != 0) throw TestFailure("WSAStartup failed");
         listener_ = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
@@ -1131,6 +1133,17 @@ private:
             "Sec-WebSocket-Accept: " + accept + "\r\n\r\n";
         send(client, response.data(), static_cast<int>(response.size()), 0);
 
+        if (closeCode_ > 0) {
+            std::string payload;
+            payload.push_back(static_cast<char>((closeCode_ >> 8) & 0xFF));
+            payload.push_back(static_cast<char>(closeCode_ & 0xFF));
+            payload += closeReason_;
+            sendFrame(client, 8, payload);
+            shutdown(client, SD_BOTH);
+            closesocket(client);
+            return;
+        }
+
         unsigned char opcode = 0;
         const std::string text = receiveFrame(client, opcode);
         if (opcode == 1) sendFrame(client, 1, "echo:" + text);
@@ -1142,6 +1155,8 @@ private:
 
     SOCKET listener_ = INVALID_SOCKET;
     std::uint16_t port_ = 0;
+    std::int64_t closeCode_ = 0;
+    std::string closeReason_;
     std::thread worker_;
 };
 #endif
@@ -1245,6 +1260,16 @@ void testNativeWebSocketRuntime() {
            "WebSocket should exchange a real masked text frame and echo response");
     network::websocketClose(handle, location);
     expect(!network::websocketIsOpen(handle), "WebSocket close should update resource state");
+
+    LocalWebSocketServer closingServer(4014, "disallowed intents");
+    const auto closingHandle = network::websocketConnect(
+        "ws://127.0.0.1:" + std::to_string(closingServer.port()) + "/close", 3000, location);
+    const Value closeMessage = network::websocketReceive(closingHandle, 1024, location);
+    const auto closeObject = std::get<std::shared_ptr<ValueObject>>(closeMessage.data);
+    expect(std::get<std::string>(closeObject->at("kind").data) == "close" &&
+               std::get<std::int64_t>(closeObject->at("code").data) == 4014 &&
+               std::get<std::string>(closeObject->at("reason").data) == "disallowed intents",
+           "WebSocket close frames should preserve status codes and UTF-8 reasons");
     network::shutdown();
 #endif
 }

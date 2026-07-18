@@ -153,6 +153,30 @@ Value contentPayload(const std::string& text) {
     return payload;
 }
 
+std::string gatewayCloseDescription(std::int64_t code) {
+    switch (code) {
+    case 4000: return "unknown gateway error";
+    case 4001: return "unknown gateway opcode";
+    case 4002: return "gateway decode error";
+    case 4003: return "gateway was not authenticated";
+    case 4004: return "authentication failed; reset the bot token in the Discord Developer Portal";
+    case 4005: return "gateway was already authenticated";
+    case 4007: return "invalid gateway sequence";
+    case 4008: return "gateway rate limit reached";
+    case 4009: return "gateway session timed out";
+    case 4010: return "invalid gateway shard";
+    case 4011: return "Discord requires this bot to use sharding";
+    case 4012: return "invalid Discord Gateway API version";
+    case 4013: return "invalid gateway intents";
+    case 4014: return "disallowed gateway intent; enable the required privileged intent in the Discord Developer Portal";
+    default: return "gateway connection closed";
+    }
+}
+
+bool fatalGatewayClose(std::int64_t code) {
+    return code == 4004 || (code >= 4010 && code <= 4014);
+}
+
 Value normalizeSlashOptions(const Value& options, const SourceLocation& location) {
     if (options.type != ValueType::List) {
         throw SnakeError(ErrorKind::Type, location, "Slash command options expected list.");
@@ -299,6 +323,10 @@ public:
             requireCount(args, 0, named, location, "discord_client.registered_commands");
             return Value::list(commands_);
         }
+        if (method == "gateway_intents") {
+            requireCount(args, 0, named, location, "discord_client.gateway_intents");
+            return Value::integer(gatewayIntents());
+        }
         if (method == "clear_sent") {
             requireCount(args, 0, named, location, "discord_client.clear_sent");
             sent_.clear();
@@ -339,9 +367,14 @@ public:
                     connect_ = Value::none();
                     restarts_ = 0;
                     pendingReceive_ = Value::none();
-                } catch (const SnakeError&) {
+                } catch (const SnakeError& error) {
                     connect_ = Value::none();
-                    scheduleReconnect();
+                    if (!scheduleReconnect()) {
+                        throw SnakeError(ErrorKind::Network, location,
+                                         "Discord gateway connection failed after 6 attempts: " +
+                                             std::string(error.what()),
+                                         "discord_gateway");
+                    }
                 }
                 return;
             }
@@ -364,16 +397,53 @@ public:
         }
         const auto pending = async::requireAwaitable(pendingReceive_, location, "Discord gateway receive");
         if (!pending->isDone()) return;
+        Value message;
         try {
-            const Value message = pending->await(location);
-            pendingReceive_ = Value::none();
-            const std::string payload = stringValue(field(message, "text", location), location, "gateway payload");
-            handleGateway(interpreter, json::parse(payload, location), location);
-        } catch (const SnakeError&) {
+            message = pending->await(location);
+        } catch (const SnakeError& error) {
             gateway_ = Value::none();
             pendingReceive_ = Value::none();
-            scheduleReconnect();
+            if (!scheduleReconnect()) {
+                throw SnakeError(ErrorKind::Network, location,
+                                 "Discord gateway receive failed after 6 attempts: " +
+                                     std::string(error.what()),
+                                 "discord_gateway");
+            }
+            return;
         }
+        pendingReceive_ = Value::none();
+        const std::string messageKind = stringValue(field(message, "kind", location), location,
+                                                    "gateway message kind");
+        if (messageKind == "close") {
+            const Value codeValue = field(message, "code", location, false);
+            const std::int64_t code = codeValue.type == ValueType::Int
+                ? std::get<std::int64_t>(codeValue.data) : 1006;
+            const Value reasonValue = field(message, "reason", location, false);
+            const std::string reason = reasonValue.type == ValueType::Str
+                ? std::get<std::string>(reasonValue.data) : std::string();
+            gateway_ = Value::none();
+            std::string detail = gatewayCloseDescription(code) + " (close code " +
+                                 std::to_string(code) + ")";
+            if (!reason.empty()) detail += ": " + reason;
+            if (fatalGatewayClose(code)) {
+                active_ = false;
+                throw SnakeError(ErrorKind::Network, location,
+                                 "Discord " + detail + ".", "discord_gateway");
+            }
+            if (!scheduleReconnect()) {
+                throw SnakeError(ErrorKind::Network, location,
+                                 "Discord " + detail + " after 6 attempts.", "discord_gateway");
+            }
+            return;
+        }
+        if (messageKind != "text") {
+            throw SnakeError(ErrorKind::Network, location,
+                             "Discord Gateway returned an unexpected binary message.",
+                             "discord_gateway");
+        }
+        const std::string payload = stringValue(field(message, "text", location), location,
+                                                "gateway payload");
+        handleGateway(interpreter, json::parse(payload, location), location);
     }
 
     void close() noexcept override {
@@ -432,16 +502,38 @@ private:
         connect_ = websocket_runtime::startConnect(kDiscordGateway, 15000, location);
     }
 
-    void scheduleReconnect() {
+    bool scheduleReconnect() {
         gateway_ = Value::none();
         if (++restarts_ > 5) {
             active_ = false;
-            return;
+            return false;
         }
         const double seconds = std::min(30.0, std::pow(2.0, static_cast<double>(restarts_ - 1)));
         reconnectAt_ = std::chrono::steady_clock::now() +
             std::chrono::duration_cast<std::chrono::steady_clock::duration>(
                 std::chrono::duration<double>(seconds));
+        return true;
+    }
+
+    std::int64_t gatewayIntents() const {
+        constexpr std::int64_t guilds = 1LL << 0;
+        constexpr std::int64_t guildMembers = 1LL << 1;
+        constexpr std::int64_t guildMessages = 1LL << 9;
+        constexpr std::int64_t guildReactions = 1LL << 10;
+        constexpr std::int64_t directMessages = 1LL << 12;
+        constexpr std::int64_t directReactions = 1LL << 13;
+        constexpr std::int64_t messageContent = 1LL << 15;
+        std::int64_t result = guilds;
+        if (callbacks_.contains("message_create")) {
+            result |= guildMessages | directMessages | messageContent;
+        }
+        if (callbacks_.contains("reaction_add") || callbacks_.contains("reaction_remove")) {
+            result |= guildReactions | directReactions;
+        }
+        if (callbacks_.contains("guild_member_add") || callbacks_.contains("guild_member_remove")) {
+            result |= guildMembers;
+        }
+        return result;
     }
 
     void identify(Interpreter& interpreter, const SourceLocation& location) {
@@ -451,7 +543,7 @@ private:
         dictionarySet(properties, "device", Value::string("snake"));
         Value data = Value::dictionary();
         dictionarySet(data, "token", Value::string(token_));
-        dictionarySet(data, "intents", Value::integer(3276799));
+        dictionarySet(data, "intents", Value::integer(gatewayIntents()));
         dictionarySet(data, "properties", properties);
         Value identifyMessage = Value::dictionary();
         dictionarySet(identifyMessage, "op", Value::integer(2));
@@ -507,7 +599,11 @@ private:
             return;
         }
         if (op == 7 || op == 9) {
-            scheduleReconnect();
+            if (!scheduleReconnect()) {
+                throw SnakeError(ErrorKind::Network, location,
+                                 "Discord repeatedly invalidated the gateway session.",
+                                 "discord_gateway");
+            }
             return;
         }
         if (op != 0) return;

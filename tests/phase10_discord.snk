@@ -19,6 +19,7 @@ bot.on_reaction_remove(count_event)
 bot.on_guild_member_add(count_event)
 bot.on_guild_member_remove(count_event)
 bot.on_interaction_create(count_event)
+assert(bot.gateway_intents() == int(46595))
 
 fn test_mock_bot_command_router_and_reply_recording() -> void then:
     message = object()

@@ -3,20 +3,7 @@ if token == str("") then:
     fail(str("Set DISCORD_TOKEN before starting this bot."))
 
 bot = discord.client(token)
-commands = discord.command_router(str("!"))
-
-fn ping_command(message: dict, arguments: list) -> void then:
-    bot.reply(message, str("Pong from Snake!"))
-
-fn hello_command(message: dict, arguments: list) -> void then:
-    name = str("there")
-    for argument in arguments then:
-        name = argument
-        break
-    bot.reply(message, str("Hello, ") ++ name ++ str("!"))
-
-fn handle_message(message: dict) -> void then:
-    commands.dispatch(message)
+guild_id = env.get(str("DISCORD_GUILD_ID"), fallback = str(""))
 
 fn handle_interaction(interaction: dict) -> void then:
     data = interaction.get(str("data"), fallback = dict())
@@ -27,12 +14,11 @@ fn handle_interaction(interaction: dict) -> void then:
 fn handle_ready(event: dict) -> void then:
     console.print(str("Snake Discord bot is online."))
 
-commands.add(str("ping"), ping_command)
-commands.add(str("hello"), hello_command)
-
-bot.register_slash_command(str("ping"), str("Check whether the bot is online"), list())
+if guild_id == str("") then:
+    bot.register_slash_command(str("ping"), str("Check whether the bot is online"), list())
+else:
+    bot.register_slash_command(str("ping"), str("Check whether the bot is online"), list(), guild_id)
 bot.on_ready(handle_ready)
-bot.on_message_create(handle_message)
 bot.on_interaction_create(handle_interaction)
 
 console.print(str("Connecting to Discord..."))

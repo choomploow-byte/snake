@@ -501,11 +501,24 @@ Value websocketReceive(std::int64_t handle, std::size_t maxPayloadBytes,
         if (result != ERROR_SUCCESS) networkFailure(location, "Receiving WebSocket message", result);
         if (type == WINHTTP_WEB_SOCKET_CLOSE_BUFFER_TYPE) {
             socket.open = false;
+            USHORT closeStatus = WINHTTP_WEB_SOCKET_EMPTY_CLOSE_STATUS;
+            std::array<unsigned char, 256> reasonBuffer{};
+            DWORD reasonBytes = 0;
+            std::string reason;
+            const DWORD closeResult = WinHttpWebSocketQueryCloseStatus(
+                socket.socket.value, &closeStatus, reasonBuffer.data(),
+                static_cast<DWORD>(reasonBuffer.size()), &reasonBytes);
+            if (closeResult == ERROR_SUCCESS && reasonBytes > 0) {
+                reason.assign(reasonBuffer.begin(), reasonBuffer.begin() + reasonBytes);
+                if (!isValidUtf8(reason)) reason = "remote close reason was not valid UTF-8";
+            }
             ValueObject message;
             message.emplace("kind", Value::string("close"));
             message.emplace("text", Value::string(""));
             message.emplace("data", Value::list({}));
             message.emplace("bytes", Value::list({}));
+            message.emplace("code", Value::integer(closeStatus));
+            message.emplace("reason", Value::string(std::move(reason)));
             return Value::object(std::move(message));
         }
         if (data.size() + read > maxPayloadBytes) {

@@ -24,6 +24,13 @@ Common REST paths are `send`, `reply`, `respond`, and `discord.webhook.send`.
 Rate-limit responses are delayed/retried internally and sustained lockout uses
 category `rate_limited`.
 
+Gateway intents are inferred from the callbacks registered before `start()` or
+`run()`. Slash interactions use only the standard guild intent. Message-content,
+member, and presence-style features may require their corresponding privileged
+intent to be enabled on the app's Bot page in the Discord Developer Portal.
+`gateway_intents()` returns the inferred bitfield. Fatal Discord close codes,
+including invalid tokens and disallowed intents, stop with a visible diagnostic.
+
 `discord.command_router(prefix)` adds deterministic command dispatch.
 `discord.guild_config(store)` provides per-guild keys over SQLite, KV, JSON-file,
 or cache storage.
